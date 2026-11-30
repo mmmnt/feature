@@ -70,7 +70,7 @@
     "package": "vsce package"
   },
   "devDependencies": {
-    "@types/node": "^26.6.10",
+    "@types/node": "^26.6.11",
     "@types/vscode": "~1.85.0",
     "typescript": "^7.0.2"
   },
