@@ -14,7 +14,7 @@
     "test": "vitest run --exclude '**/observe.test.ts' --exclude '**/transport.test.ts' --passWithNoTests"
   },
   "dependencies": {
-    "@aws-sdk/client-kms": "3.1164.0",
+    "@aws-sdk/client-kms": "3.1179.0",
     "@mmmnt/feat-fault-proxy": "workspace:^",
     "@mmmnt/feat-types": "workspace:^"
   },
