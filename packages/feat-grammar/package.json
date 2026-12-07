@@ -19,7 +19,7 @@
     "@mmmnt/feat-runtime": "workspace:^",
     "vitest": "^3.2.0",
     "vscode-oniguruma": "^2.0.1",
-    "vscode-textmate": "^9.2.0"
+    "vscode-textmate": "^9.4.0"
   },
   "engines": {
     "node": ">=22"
