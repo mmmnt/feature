@@ -17,7 +17,7 @@
     "@mmmnt/feat-adapter-stdio-jsonrpc": "workspace:^",
     "@mmmnt/feat-fault-proxy": "workspace:^",
     "@mmmnt/feat-types": "workspace:^",
-    "neo4j-driver": "6.3.0"
+    "neo4j-driver": "6.3.2"
   },
   "devDependencies": {
     "@mmmnt/feat-adapter-kit": "workspace:^",

@@ -15,18 +15,18 @@
   },
   "dependencies": {
     "@mmmnt/feat-adapter-stdio-jsonrpc": "workspace:^",
-    "@aws-sdk/client-dynamodb": "^3.700.0",
-    "@aws-sdk/client-dynamodb-streams": "^3.700.0",
-    "@aws-sdk/credential-providers": "^3.700.0",
-    "@aws-sdk/types": "^3.700.0",
-    "@aws-sdk/util-dynamodb": "^3.700.0",
+    "@aws-sdk/client-dynamodb": "^3.1185.0",
+    "@aws-sdk/client-dynamodb-streams": "^3.1185.0",
+    "@aws-sdk/credential-providers": "^3.1185.0",
+    "@aws-sdk/types": "^3.975.2",
+    "@aws-sdk/util-dynamodb": "^3.996.9",
     "@mmmnt/feat-fault-proxy": "workspace:^",
     "@mmmnt/feat-types": "workspace:^"
   },
   "devDependencies": {
     "@mmmnt/feat-adapter-kit": "workspace:^",
     "@mmmnt/feat-runtime": "workspace:^",
-    "esbuild": "0.28.1",
+    "esbuild": "0.28.2",
     "typescript": "^5.8.0",
     "vitest": "^3.2.0"
   },

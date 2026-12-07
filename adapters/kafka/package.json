@@ -23,7 +23,7 @@
     "test": "vitest run --exclude '**/observe.test.ts' --exclude '**/transport.test.ts' --exclude '**/broker-loss.test.ts' --passWithNoTests"
   },
   "dependencies": {
-    "@confluentinc/kafka-javascript": "1.11.0",
+    "@confluentinc/kafka-javascript": "1.11.1",
     "@mmmnt/feat-fault-proxy": "workspace:^",
     "@mmmnt/feat-types": "workspace:^"
   },
