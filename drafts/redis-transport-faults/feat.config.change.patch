@@ -1,0 +1,23 @@
+diff --git a/feat.config.json b/feat.config.json
+index 08a216d..91f68f9 100644
+--- a/feat.config.json
++++ b/feat.config.json
+@@ -138,6 +138,10 @@
+         "module": "adapters/redis/fixtures/probe.mjs",
+         "export": "observe"
+       },
++      "ObserveRedisTransport": {
++        "module": "adapters/redis/fixtures/probe.mjs",
++        "export": "observeTransport"
++      },
+       "ObserveNeo4j": {
+         "module": "adapters/neo4j/fixtures/probe.mjs",
+         "export": "observe"
+@@ -248,6 +252,7 @@
+       "adapters/kms/transport.feat",
+       "adapters/kurrent/transport.feat",
+       "adapters/neo4j/transport.feat",
++      "adapters/redis/transport.feat",
+       "adapters/kafka/broker-loss.feat",
+       "adapters/kurrent/broker-loss.feat"
+     ]
