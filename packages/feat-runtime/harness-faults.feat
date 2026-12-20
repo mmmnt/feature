@@ -353,3 +353,58 @@ scenario "a timed fault beside another fault on the same operation is refused be
   predict rejection FAULT_OVERLAP:
     response ERR HarnessError { code: "FAULT_OVERLAP", calls: "", service: "store", detail: matching "Flaky" }
     filesystem has []
+
+scenario "a timed fault is armed with its duration, holds until it heals, and calls then pass":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1, then: { waitMs: 2000, appends: 1 } } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky heal:store=AppendToStream/Flaky consume:store=AppendToStream:ok stop:store fired:store", armedDetail: absent, readHint: absent, violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "a timed fault holds on every call made before its duration has passed":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 2, then: { waitMs: 1000, appends: 1 } } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky consume:store=AppendToStream:Flaky consume:store=AppendToStream:Flaky heal:store=AppendToStream/Flaky stop:store fired:store", armedDetail: absent, readHint: absent, violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "the capture window stays open until a timed fault has healed":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky heal:store=AppendToStream/Flaky stop:store fired:store", armedDetail: absent, readHint: absent, violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "a timed fault the system never called fails the case":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 0 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult partial { outcome: "failed", violationCodes: "FAULT_NOT_CONSUMED", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping heal:store=AppendToStream/Flaky stop:store fired:store" }
+    filesystem has []
+
+scenario "a timed fault on an adapter that cannot see consumption is exempt":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-unobserved.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 0 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping heal:store=AppendToStream/Flaky stop:store", armedDetail: absent, readHint: absent, violationCodes: absent, violations: absent }
+    filesystem has []

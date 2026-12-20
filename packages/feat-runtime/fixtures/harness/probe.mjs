@@ -5,10 +5,33 @@ import { createHarness, PredictionViolation, HarnessConfigurationError } from ".
 
 const INLINE = { schemas: { Placed: { type: "object" } }, goldens: {} };
 
+// A manual clock (SPEC-RT-003, timed faults; ADR-0041's pattern): time moves only when something waits on it, and
+// then jumps to the end of that wait, so a timed-fault scenario never races wall time.
+function manualClock() {
+  let t = 0;
+  return {
+    now: () => t,
+    setTimeout(fn, ms) {
+      const handle = { cancelled: false };
+      const due = t + ms;
+      setImmediate(() => {
+        if (handle.cancelled) return;
+        t = Math.max(t, due);
+        fn();
+      });
+      return handle;
+    },
+    clearTimeout(handle) {
+      if (handle) handle.cancelled = true;
+    },
+  };
+}
+
 export async function runCases(input) {
-  globalThis.__featHarnessProbe = { calls: [], readHint: undefined };
+  const clock = manualClock();
+  globalThis.__featHarnessProbe = { calls: [], readHint: undefined, clock };
   const state = globalThis.__featHarnessProbe;
-  const harness = await createHarness({ configPath: path.resolve(process.cwd(), input.config) });
+  const harness = await createHarness({ configPath: path.resolve(process.cwd(), input.config), clock });
   let outcome = "passed";
   const violations = [];
   try {
