@@ -452,6 +452,7 @@ Language-quality findings, per spec:
 | Level | Finding |
 | --- | --- |
 | error | `OPTIONAL_UNSTATED`: a predicted response or record value block leaves out an optional property of its schema and is not marked `partial` (ADR-0038) |
+| error | `FAULT_OVERLAP`: a timed fault beside another fault of the same service and operation in one scenario (ADR-0023, timed faults) |
 | warn | `NESTED_SCHEMA_OPEN`: a nested value block whose schema leaves the object open, so a key the block does not state fails the scenario (ADR-0039) |
 | warn | a schema declared in `contract:` and never referenced, a variable declared and never referenced, a duplicate contract declaration |
 | info | `status draft — not buildable until agreed` |
