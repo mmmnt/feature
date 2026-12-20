@@ -43,6 +43,35 @@ feat 1.0
 # What the order pins: preflight -> reset -> seeds -> given executes -> arm -> startCapture ->
 # trigger -> stopCapture -> firedFaults -> diff. Executes run before arming, so setup that calls
 # the faulted operation is never hit; arming is before the window, so it is never a capture.
+#
+# AMENDMENT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt
+# founder 2026-12-19, verbatim "agreed"; agreed by the founder 2026-12-20, verbatim "agreed": Q1 to Q8 as recommended, Q2 INVALID_REQUEST).
+# WHAT CHANGES (and nothing else):
+#  1. Types: FaultCount gains "for". Fault (the IR) and FaultArm gain `forMs?: number`, present only with
+#     times "reset". The array shape of a catalog entry still declares once, times and reset only, so an
+#     adapter offers a timed fault only by listing "for" (TF-5 second half, FAULT_UNSUPPORTED).
+#  2. Preflight, in the same first step and before any adapter call: a fault with forMs needs "for" among its
+#     declared counts, else FAULT_UNSUPPORTED naming the declared counts; a timed fault together with any
+#     other fault of the same service and operation in the case is FAULT_OVERLAP, a HarnessConfigurationError
+#     (TF-5), naming both.
+#  3. Arm: fault({ operation, fault, detail, times: "reset", forMs }). The ADAPTER heals it once forMs has
+#     passed since its fault() resolved (TF-1); the harness runs no heal of its own.
+#  4. Window (TF-2): after the trigger and before stopCapture the harness waits until forMs has passed since
+#     that fault's arm resolved, for every timed fault of the case; a trigger that outlasts every timed fault
+#     waits for nothing. The time is wall-clock (TF-3): the harness reads it from a Clock (ADR-0041's shape),
+#     the real clock by default, and the probe injects a manual clock that it advances on the stub's events,
+#     so no scenario here races wall time (open question Q3 of drafts/timed-fault/RULINGS.md).
+#  5. Consumption: a timed fault must have fired at least once, else FAULT_NOT_CONSUMED; an adapter without
+#     firedFaults() stays exempt.
+#  6. reset() still disarms every fault, a timed fault not yet healed included (adapter obligation, unchanged).
+#  7. Stub and fixtures: options.faults adds AppendToStream.Flaky: ["reset", "for"] and keeps NotLeader as
+#     ["once", "times", "reset"] (so NotLeader does not declare for); the stub answers Flaky to each call made
+#     before its own deadline (arm resolved + forMs on the probe's clock) and ok after, and drops the fault at
+#     the deadline. Ping gains `then: { waitMs, appends }`: after its first appends the response stub asks the
+#     probe to advance the clock by waitMs, then makes the further appends. The probe renders a timed arm as
+#     arm:<service>=<Operation>/<Fault>/for<ms>, and a heal the stub performed as heal:<service>=<Operation>/<Fault>.
+# Unchanged: every scenario above, the contract's error codes plus FAULT_OVERLAP, the arm/consume/fire order.
+# Builds only after the SPEC-CORE-001 amendment of the same draft is agreed.
 
 spec SPEC-RT-003 "Harness: fault arming, consumption and refusal"
 context Toolchain
@@ -58,26 +87,33 @@ construct:
   needs SPEC-CORE-001
   Types (feat-types): HarnessCase.given.faults?: Fault[] (the IR shape); FaultCatalog =
   Record<string, readonly string[] | Record<string, readonly FaultCount[]>> with FaultCount =
-  "once" | "times" | "reset"; FaultArm, FaultFiring; on FeatServiceAdapter `readonly faults?: FaultCatalog`, `fault?(arm: FaultArm)` and
+  "once" | "times" | "reset" | "for"; Fault and FaultArm carry forMs?: number beside times "reset"; FaultFiring; on FeatServiceAdapter `readonly faults?: FaultCatalog`, `fault?(arm: FaultArm)` and
   `firedFaults?(): Promise<FaultFiring[]>`.
   Preflight, in the same first step as SPEC-RT-002's checks and before any adapter call: for each
   fault of the case, the named service's adapter must have fault() and list the operation and the
   fault under it, and the count the case writes (once, times n, until reset) must be among the
   counts that fault declares (an array-shaped entry declares all three); otherwise throw
   HarnessConfigurationError FAULT_UNSUPPORTED with service and a detail that lists the adapter's
-  catalog, or names the declared counts, or says "no fault()".
+  catalog, or names the declared counts, or says "no fault()". A fault with forMs counts as "for", which an
+  array-shaped entry never declares. A fault with forMs and any other fault of the same service and operation
+  in one case throw HarnessConfigurationError FAULT_OVERLAP with service and a detail naming both faults.
   Arm each fault in written order, after the given executes and before startCapture:
-  fault({ operation, fault, detail, times }). After stopCapture, for each service that was armed and
+  fault({ operation, fault, detail, times }), plus forMs for a timed fault; note the clock when each timed
+  arm resolves. After the trigger and before stopCapture, wait on the injected Clock (real by default) until
+  forMs has passed since each timed fault's arm resolved. After stopCapture, for each service that was armed and
   has firedFaults(), call it once: a fault armed times n must have fired n times and one armed until
-  reset at least once, else add the violation FAULT_NOT_CONSUMED naming service, operation, fault,
+  reset, timed or not, at least once, else add the violation FAULT_NOT_CONSUMED naming service, operation, fault,
   expected and actual. A service without firedFaults() is not checked.
   Adapter obligation, asserted by the adapter kit (not here): reset() disarms every fault.
 
 enforce:
   check that every fault of the case is offered by its service's adapter before any adapter call
-  rejects FAULT_UNSUPPORTED when a fault names an operation or a fault the adapter does not offer, an adapter with no fault method, or a count the fault does not declare
+  rejects FAULT_UNSUPPORTED when a fault names an operation or a fault the adapter does not offer, an adapter with no fault method, or a count the fault does not declare, a timed fault on an entry that does not list for included
+  rejects FAULT_OVERLAP when a timed fault shares its service and operation with any other fault of the case
   arm the faults in written order after the given executes and before the capture window opens
-  consume a once fault on the next call, a times n fault on the next n, an until reset fault on every call of the case
+  consume a once fault on the next call, a times n fault on the next n, an until reset fault on every call of the case, a timed fault on every call until its duration has passed
+  hand a timed fault its duration and leave the heal to the adapter that owns it
+  keep the capture window open until every timed fault's duration has passed since its arm resolved
   fail the case with FAULT_NOT_CONSUMED when an observed fault fired fewer times than armed
   leave an adapter that cannot see consumption unchecked
 
@@ -283,4 +319,37 @@ scenario "a transport fault until reset is armed and checked like any other":
   }
   predict success:
     response OK RunResult partial { outcome: "failed", violationCodes: "FAULT_NOT_CONSUMED", calls: "reset:store arm:store=Connection/Timeout/reset start:store invoke:Ping stop:store fired:store" }
+    filesystem has []
+
+scenario "a fault that does not declare for is refused a duration before any effect":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { appends: 1 } } ], faults: [ { service: "store", operation: "AppendToStream", fault: "NotLeader", times: "reset", forMs: 500 } ] }, when: { command: "Ping", payload: { appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict rejection FAULT_UNSUPPORTED:
+    response ERR HarnessError { code: "FAULT_UNSUPPORTED", calls: "", service: "store", detail: matching "NotLeader" }
+    filesystem has []
+
+scenario "a catalog in the earlier array shape does not declare for":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-legacy.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "NotLeader", times: "reset", forMs: 500 } ] }, when: { command: "Ping", payload: { appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict rejection FAULT_UNSUPPORTED:
+    response ERR HarnessError { code: "FAULT_UNSUPPORTED", calls: "", service: "store", detail: matching "NotLeader" }
+    filesystem has []
+
+scenario "a timed fault beside another fault on the same operation is refused before any effect":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { appends: 1 } } ], faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 }, { service: "store", operation: "AppendToStream", fault: "NotLeader", times: 1 } ] }, when: { command: "Ping", payload: { appends: 2 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict rejection FAULT_OVERLAP:
+    response ERR HarnessError { code: "FAULT_OVERLAP", calls: "", service: "store", detail: matching "Flaky" }
     filesystem has []

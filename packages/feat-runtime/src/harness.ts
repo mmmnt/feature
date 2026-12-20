@@ -151,7 +151,7 @@ export interface HarnessCase {
 
 export { HarnessConfigurationError } from "./errors.js";
 
-const COUNT_WORDS: Record<FaultCount, string> = { once: "once", times: "times n", reset: "until reset" };
+const COUNT_WORDS: Record<FaultCount, string> = { once: "once", times: "times n", reset: "until reset", for: "for <n>ms" };
 
 /** Why an adapter cannot arm this fault (ADR-0023), or undefined when it can. */
 export function faultProblem(adapter: FeatServiceAdapter | undefined, f: Fault): string | undefined {
@@ -167,9 +167,11 @@ export function faultProblem(adapter: FeatServiceAdapter | undefined, f: Fault):
   if (!names.includes(f.fault))
     return `the adapter for '${f.service}' offers no fault '${f.fault}' under '${f.operation}' (offers: ${names.join(", ")})`;
   const counts: readonly FaultCount[] = Array.isArray(entry) ? ["once", "times", "reset"] : (entry as Record<string, readonly FaultCount[]>)[f.fault]!;
-  const wanted: FaultCount = f.times === "reset" ? "reset" : f.times === 1 && counts.includes("once") ? "once" : "times";
+  // A timed fault (ADR-0023 amendment) counts as "for", which the array shape never declares.
+  const wanted: FaultCount =
+    f.forMs !== undefined ? "for" : f.times === "reset" ? "reset" : f.times === 1 && counts.includes("once") ? "once" : "times";
   if (!counts.includes(wanted))
-    return `the fault '${f.operation}/${f.fault}' of '${f.service}' declares only ${counts.map((c) => COUNT_WORDS[c]).join(" | ")}, not ${f.times === "reset" ? "until reset" : f.times === 1 ? "once" : `times ${f.times}`}`;
+    return `the fault '${f.operation}/${f.fault}' of '${f.service}' declares only ${counts.map((c) => COUNT_WORDS[c]).join(" | ")}, not ${f.forMs !== undefined ? `for ${f.forMs}ms` : f.times === "reset" ? "until reset" : f.times === 1 ? "once" : `times ${f.times}`}`;
   return undefined;
 }
 
@@ -306,6 +308,20 @@ export async function createHarness(opts: { configPath: string; specPath?: strin
         "RANDOM_UNSUPPORTED",
         `${c.anchor}: 'random seed' needs a response adapter with setSeed() — the configured response adapter cannot honour it.`,
       );
+    // ADR-0023 amendment (TF-5): a timed fault heals its path as a whole, so it cannot share a service and operation
+    // with another fault of the case.
+    const faults = c.given?.faults ?? [];
+    for (let j = 1; j < faults.length; j++)
+      for (let i = 0; i < j; i++) {
+        const a = faults[i]!;
+        const b = faults[j]!;
+        if (a.service === b.service && a.operation === b.operation && (a.forMs !== undefined || b.forMs !== undefined))
+          throw new HarnessConfigurationError(
+            "FAULT_OVERLAP",
+            `${c.anchor}: fault ${b.service} ${b.operation} ${b.fault} shares ${b.service} ${b.operation} with fault ${a.service} ${a.operation} ${a.fault}, and a timed fault heals the whole path.`,
+            b.service,
+          );
+      }
     for (const f of c.given?.faults ?? []) {
       const problem = faultProblem(services.get(f.service), f);
       if (problem !== undefined)

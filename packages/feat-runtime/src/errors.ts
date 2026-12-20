@@ -9,6 +9,7 @@ export type HarnessConfigurationCode =
   | "RANDOM_UNSUPPORTED"
   | "MODE_UNSUPPORTED"
   | "FAULT_UNSUPPORTED"
+  | "FAULT_OVERLAP" // ADR-0023 amendment (timed faults): a timed fault beside another fault of the same service and operation
   | "FAULT_REQUIRES_SERIAL"
   | "NAMESPACE_COLLISION"
   | "NAMESPACE_NOT_HONOURED"

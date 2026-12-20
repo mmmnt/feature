@@ -284,9 +284,10 @@ arms the faults after the seeds and the `given` executes and before the capture 
 order, and consumes them as the count says. A fault armed and **not consumed** (fewer firings than
 the count) fails the case with `FAULT_NOT_CONSUMED`, unless the adapter cannot observe consumption.
 An adapter declares a catalog of the faults it can produce and the counts each accepts (`once`,
-`times`, `reset`; an array of fault names declares all three); a fault outside it, or armed with an
+`times`, `reset`, `for`; an array of fault names declares the first three, never `for`); a fault outside it, or armed with an
 undeclared count, or against an adapter with no `fault()`, is `FAULT_UNSUPPORTED` before the case has
-any effect. An adapter's own capture, `read()` and `seed()` are never faulted. A fault named in
+any effect. A timed fault beside any other fault on the same service and operation in one case is
+`FAULT_OVERLAP`: a lint error, and refused at preflight before any effect. An adapter's own capture, `read()` and `seed()` are never faulted. A fault named in
 `EXCLUSIVE_FAULTS` (`BrokerLoss`: it pauses a container every spec file shares) runs only in a
 serial pass: `feat run` sweeps the IR for the files that arm one (a `given` fault, or an exclusive
 `<Operation>.<Fault>` named in a string of a `when` input, as a probe's script does), runs them after the parallel pass

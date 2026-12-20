@@ -74,6 +74,8 @@ export interface Fault {
   detail?: Record<string, unknown>;
   /** Consumption: n calls (1 = once), or "reset" for every call until the case ends. */
   times: number | "reset";
+  /** ADR-0023 amendment "Timed faults": held for this many ms of wall time after its arm, then healed by its owner. Only with times "reset". */
+  forMs?: number;
 }
 
 /** ADR-0025: one seed or execute line of a given, by kind. */
@@ -316,7 +318,7 @@ export interface ObservationSupport {
 }
 
 /** How many times a fault may be armed for (ADR-0023): `times` covers every n. */
-export type FaultCount = "once" | "times" | "reset";
+export type FaultCount = "once" | "times" | "reset" | "for";
 /** Operation -> fault -> the counts it declares; the array form (fault names) declares all three. */
 export type FaultCatalog = Record<string, readonly string[] | Record<string, readonly FaultCount[]>>;
 export interface FaultArm {
@@ -324,6 +326,8 @@ export interface FaultArm {
   fault: string;
   detail?: Record<string, unknown>;
   times: number | "reset";
+  /** A timed fault (ADR-0023 amendment): the adapter heals it once forMs of wall time has passed since fault() resolved. */
+  forMs?: number;
 }
 export interface FaultFiring {
   operation: string;
