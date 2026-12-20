@@ -45,6 +45,11 @@ feat 1.0
 #   section opener, a contract or variables line, a scenario line, and a construct line in a typed form; the
 #   keywords are the ones the grammar reference lists in §9, read from docs/grammar-reference.md at run time,
 #   so a keyword added to the reference is swept without a change to the probe.
+#
+# AMENDMENT (ADR-0023 amendment "Timed faults", EXT-19; founder 2026-12-20, verbatim "agreed": Q6 of
+# drafts/timed-fault/RULINGS.md, the TextMate amendment rides with the language change, as c457e30 did for ADR-0030).
+# A fault line's timed count, `for <n>ms` and `for <n>s`, is keyword.other.fault-count.feat, as once, times and
+# until reset are; `for` in prose stays unscoped. Two keyword rows and one prose row are added; nothing else changes.
 
 spec SPEC-GRM-001 "TextMate grammar: every keyword the parser reads is scoped"
 context Toolchain
@@ -103,6 +108,8 @@ scenario outline "a keyword the parser reads is scoped":
     | "    fault store Append Timeout once"                         | "once"          | "keyword\\.other\\.fault-count\\.feat"   |
     | "    fault store Append Timeout times 3"                      | "times"         | "keyword\\.other\\.fault-count\\.feat"   |
     | "    fault store Append Timeout until reset"                  | "until reset"   | "keyword\\.other\\.fault-count\\.feat"   |
+    | "    fault graph Connection Partition for 1500ms"             | "for"           | "keyword\\.other\\.fault-count\\.feat"   |
+    | "    fault graph Connection Partition for 2s"                 | "for"           | "keyword\\.other\\.fault-count\\.feat"   |
     | "    payments has [ stripe.charge with Charge { a: 1 } ]"     | "stripe.charge" | "entity\\.name\\.type\\.record\\.feat"   |
     | "    eventStore has [ userCreated with User { a: 1 } ]"       | "userCreated"   | "entity\\.name\\.type\\.record\\.feat"   |
     | "    response OK R { id: any }"                               | "any"           | "support\\.function\\.matcher\\.feat"    |
@@ -130,6 +137,7 @@ scenario outline "a word the parser reads as prose, or as data, is not scoped as
     | "  deliver OrderShipped { id: 1 } to response"          | "response" | "variable\\.other\\.service"          |
     | "  seed the cache before the first request"             | "seed"     | "keyword"                             |
     | "  the flow runs once a day"                            | "once"     | "keyword"                             |
+    | "  retry the append for up to 5 s"                      | "for"      | "keyword"                             |
     | "  pick any slot that is free"                          | "any"      | "support\\.function\\.matcher"        |
     | "  when: Join { title: \"#1\" }"                        | "#1"       | "comment"                             |
     | "    response OK R { ok: true }   # the answer"         | "#"        | "comment"                             |
