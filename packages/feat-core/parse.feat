@@ -90,6 +90,17 @@ feat 1.0
 # of them to write one is MALFORMED_SYNTAX at that line, naming the first (before, it replaced the first's, so a
 # contains line could change how its service's has records are compared). Three refusal fixtures (SPEC-BAD-164 to
 # -166); no IR changes.
+#
+# AMENDMENT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt
+# founder 2026-12-19, verbatim "agreed"; agreed by the founder 2026-12-20, verbatim "agreed": Q1 to Q8 as recommended, Q2 INVALID_REQUEST). A fault
+# line may end `for <n>ms` or `for <n>s`, n an integer of at least 1 written without a sign, a leading zero or a
+# fraction. It is a fourth count, exclusive with once, times <n> and until reset. The IR is times: "reset" plus
+# forMs (n, or n * 1000 for s). Anything else after `for` is MALFORMED_SYNTAX, and so is `for` beside another
+# count. The form string in the MALFORMED_SYNTAX hint gains `| for <n>ms | for <n>s`, so the six existing fault
+# rows' hint changes with it. One exemplar scenario is added (corpus/given-fault, its IR regenerated), four
+# accepted fixtures (SPEC-OK fault-for-*) and seven refusal fixtures (SPEC-BAD-167 to -173). The IR schema
+# (schemas/) gains forMs: integer >= 1, allowed only with times "reset". Every other exemplar's IR is unchanged.
+# FAULT_OVERLAP is not the parser's: it is a lint finding (SPEC-ANL-002) and a preflight refusal (SPEC-RT-003).
 
 spec SPEC-CORE-001 "Parse a .feat file to BuiltSpec IR"
 context Toolchain
@@ -113,10 +124,11 @@ construct:
   rejection-id position of a prediction is MALFORMED_SYNTAX.
   Inside a scenario's given: block `fault` is a reserved first word (ADR-0023): a line that is exactly
   `fault`, or starts `fault` followed by a space or tab, is a fault line and is never freeform context.
-  The form is `fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset]`, <Operation>
-  UpperCamel, <Fault> UpperCamel or UPPER_SNAKE, <n> a positive integer. A well-formed line lands in the
-  scenario's given.faults, in written order, as { service, operation, fault, detail?, times } with times
-  always present (1 for the default and for once, n, or "reset"). Anything else that begins with the
+  The form is `fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset | for <n>ms | for <n>s]`,
+  <Operation> UpperCamel, <Fault> UpperCamel or UPPER_SNAKE, <n> a positive integer. A well-formed line lands in the
+  scenario's given.faults, in written order, as { service, operation, fault, detail?, times, forMs? } with times
+  always present (1 for the default and for once, n, or "reset"); `for <n>ms` sets times "reset" and forMs n,
+  `for <n>s` sets times "reset" and forMs n * 1000, and forMs is absent otherwise. Anything else that begins with the
   reserved word is MALFORMED_SYNTAX. A word that merely begins with the letters, such as `faults` or
   `faultline`, is not reserved and stays freeform. The fault's service joins the closed service space.
   A given whose lines include both a seed and an execute records their kinds in written order as
@@ -387,6 +399,30 @@ scenario "a word that merely begins with fault stays freeform context":
     response OK BuiltSpec equals fixture "../../packages/feat-core/fixtures/ok/fault-prefix-word.ir.json"
     filesystem has []
 
+scenario "a timed fault line records forMs beside times reset: fault-for-ms (EXT-19)":
+  when: Parse { spec: "packages/feat-core/fixtures/ok/fault-for-ms.feat", config: "packages/feat-core/fixtures/parse.config.json" }
+  predict success:
+    response OK BuiltSpec equals fixture "../../packages/feat-core/fixtures/ok/fault-for-ms.ir.json"
+    filesystem has []
+
+scenario "a timed fault line records forMs beside times reset: fault-for-s (EXT-19)":
+  when: Parse { spec: "packages/feat-core/fixtures/ok/fault-for-s.feat", config: "packages/feat-core/fixtures/parse.config.json" }
+  predict success:
+    response OK BuiltSpec equals fixture "../../packages/feat-core/fixtures/ok/fault-for-s.ir.json"
+    filesystem has []
+
+scenario "a timed fault line records forMs beside times reset: fault-for-detail (EXT-19)":
+  when: Parse { spec: "packages/feat-core/fixtures/ok/fault-for-detail.feat", config: "packages/feat-core/fixtures/parse.config.json" }
+  predict success:
+    response OK BuiltSpec equals fixture "../../packages/feat-core/fixtures/ok/fault-for-detail.ir.json"
+    filesystem has []
+
+scenario "a timed fault line records forMs beside times reset: fault-for-one-ms (EXT-19)":
+  when: Parse { spec: "packages/feat-core/fixtures/ok/fault-for-one-ms.feat", config: "packages/feat-core/fixtures/parse.config.json" }
+  predict success:
+    response OK BuiltSpec equals fixture "../../packages/feat-core/fixtures/ok/fault-for-one-ms.ir.json"
+    filesystem has []
+
 scenario outline "rejects invalid specs with the precise code, naming the line and a hint":
   when: Parse { spec: <spec>, config: "packages/feat-core/fixtures/parse.config.json" }
   predict rejection <code>:
@@ -399,12 +435,19 @@ scenario outline "rejects invalid specs with the precise code, naming the line a
     | "packages/feat-core/fixtures/bad/rejection-id-lower-camel.feat" | "MALFORMED_SYNTAX" | 24 | "^Use 'predict success:', 'predict rejection <ID>:' \\(ID is UPPER_SNAKE or UpperCamel\\), or 'predict error <CODE>:' \\(CODE is UPPER_SNAKE\\)$" |
     | "packages/feat-core/fixtures/bad/rejection-id-mixed-case-snake.feat" | "MALFORMED_SYNTAX" | 24 | "^Use 'predict success:', 'predict rejection <ID>:' \\(ID is UPPER_SNAKE or UpperCamel\\), or 'predict error <CODE>:' \\(CODE is UPPER_SNAKE\\)$" |
     | "packages/feat-core/fixtures/bad/rejection-id-kebab.feat" | "MALFORMED_SYNTAX" | 24 | "^Use 'predict success:', 'predict rejection <ID>:' \\(ID is UPPER_SNAKE or UpperCamel\\), or 'predict error <CODE>:' \\(CODE is UPPER_SNAKE\\)$" |
-    | "packages/feat-core/fixtures/bad/fault-missing-operation.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset\\]$" |
-    | "packages/feat-core/fixtures/bad/fault-lowercase-operation.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset\\]$" |
-    | "packages/feat-core/fixtures/bad/fault-times-zero.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset\\]$" |
-    | "packages/feat-core/fixtures/bad/fault-times-without-count.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset\\]$" |
-    | "packages/feat-core/fixtures/bad/fault-trailing-junk.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset\\]$" |
-    | "packages/feat-core/fixtures/bad/fault-bare-keyword.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-missing-operation.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-lowercase-operation.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-times-zero.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-times-without-count.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-trailing-junk.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-bare-keyword.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-for-zero.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-for-negative.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-for-fraction.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-for-minutes.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-for-without-count.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-for-beside-until-reset.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
+    | "packages/feat-core/fixtures/bad/fault-for-beside-times.feat" | "MALFORMED_SYNTAX" | 22 | "^Form: fault <service> <Operation> <Fault> \\[\\{ json \\}\\] \\[once \\x7c times <n> \\x7c until reset \\x7c for <n>ms \\x7c for <n>s\\]$" |
     | "packages/feat-core/fixtures/bad/random-seed-negative.feat" | "MALFORMED_SYNTAX" | 22 | "^Write 'random seed <n>', n a whole number from 0 to 9007199254740991\\.$" |
     | "packages/feat-core/fixtures/bad/random-seed-missing.feat" | "MALFORMED_SYNTAX" | 22 | "^Write 'random seed <n>', n a whole number from 0 to 9007199254740991\\.$" |
 

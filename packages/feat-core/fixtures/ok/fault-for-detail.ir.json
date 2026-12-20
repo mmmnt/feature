@@ -1,0 +1,74 @@
+{
+  "featVersion": "1.0",
+  "identity": {
+    "id": "SPEC-OK-206",
+    "name": "A timed fault with a detail",
+    "context": "Ok",
+    "aggregate": "Thing",
+    "type": "command",
+    "status": "draft"
+  },
+  "construct": [
+    {
+      "kind": "handler",
+      "path": "src/do-thing.ts"
+    },
+    {
+      "kind": "touches",
+      "glob": "src/**"
+    }
+  ],
+  "enforce": [
+    {
+      "kind": "constraint",
+      "text": "do the thing"
+    }
+  ],
+  "contract": [
+    {
+      "kind": "input",
+      "schemaName": "ThingInput"
+    },
+    {
+      "kind": "response",
+      "schemaName": "ThingResult"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "does the thing",
+      "given": {
+        "faults": [
+          {
+            "service": "eventStore",
+            "operation": "AppendToStream",
+            "fault": "NotLeader",
+            "detail": {
+              "node": "n2"
+            },
+            "times": "reset",
+            "forMs": 300
+          }
+        ]
+      },
+      "when": {
+        "command": "DoThing",
+        "payload": {
+          "value": 1
+        }
+      },
+      "prediction": {
+        "type": "success",
+        "response": {
+          "status": "OK",
+          "schemaName": "ThingResult"
+        },
+        "services": {
+          "eventStore": {
+            "records": []
+          }
+        }
+      }
+    }
+  ]
+}

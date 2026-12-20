@@ -279,24 +279,30 @@ function parseLiteralObject(c: ValueCursor): Record<string, unknown> {
   return out;
 }
 
-const FAULT_FORM = "fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset]";
+const FAULT_FORM = "fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset | for <n>ms | for <n>s]";
 
-// ADR-0023: `fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset]`.
-// <Operation> is UpperCamel, <Fault> UpperCamel or UPPER_SNAKE; `times` is always present in the IR.
+// ADR-0023: `fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset | for <n>ms | for <n>s]`.
+// <Operation> is UpperCamel, <Fault> UpperCamel or UPPER_SNAKE; `times` is always present in the IR. A timed fault
+// (ADR-0023 amendment "Timed faults", EXT-19) is times "reset" plus forMs, in milliseconds.
 function parseFaultLine(t: string, line: number): Record<string, unknown> {
   let times: number | "reset" = 1;
+  let forMs: number | undefined;
   let head = t;
-  const tail = /[ \t]+(once|times[ \t]+([1-9][0-9]*)|until[ \t]+reset)$/.exec(t);
+  const tail = /[ \t]+(once|times[ \t]+([1-9][0-9]*)|until[ \t]+reset|for[ \t]+([1-9][0-9]*)(ms|s))$/.exec(t);
   if (tail) {
     head = t.slice(0, tail.index);
     if (tail[2] !== undefined) times = Number(tail[2]);
-    else if (tail[1]!.startsWith("until")) times = "reset";
+    else if (tail[3] !== undefined) {
+      times = "reset";
+      forMs = Number(tail[3]) * (tail[4] === "s" ? 1000 : 1);
+    } else if (tail[1]!.startsWith("until")) times = "reset";
   }
   const m = /^fault[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+([A-Z][A-Za-z0-9]*)[ \t]+([A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9_]*)(?:[ \t]+(\{[\s\S]*\}))?$/.exec(head);
   if (!m) throw new ParseFailure("MALFORMED_SYNTAX", `Malformed fault line: '${t}'.`, line, `Form: ${FAULT_FORM}`);
   const fault: Record<string, unknown> = { service: m[1], operation: m[2], fault: m[3] };
   if (m[4] !== undefined) fault.detail = parseInlinePayload(m[4]);
   fault.times = times;
+  if (forMs !== undefined) fault.forMs = forMs;
   return fault;
 }
 
