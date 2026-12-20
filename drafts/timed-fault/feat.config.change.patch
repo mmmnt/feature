@@ -1,0 +1,11 @@
+--- a/feat.config.json
++++ b/feat.config.json
+@@ response.commands, after "LintNested"
+       "LintNested": {
+         "module": "packages/feat-analyze/fixtures/probe.mjs",
+         "export": "lintNested"
+       },
++      "LintFaults": {
++        "module": "packages/feat-analyze/fixtures/probe.mjs",
++        "export": "lintFaults"
++      },
