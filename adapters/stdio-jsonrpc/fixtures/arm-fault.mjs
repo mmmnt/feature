@@ -31,7 +31,7 @@ export async function armFault(input) {
       body: {
         armed: true,
         hostSawKind: kind,
-        hostSawTimes: times === "reset" ? "reset" : Number(times),
+        ...(times.startsWith("for") ? { hostSawForMs: Number(times.slice(3)) } : { hostSawTimes: times === "reset" ? "reset" : Number(times) }),
         ...(detail !== "" ? { hostSawDetail: JSON.parse(detail) } : {}),
       },
     };

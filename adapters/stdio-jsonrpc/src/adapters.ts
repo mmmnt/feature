@@ -119,12 +119,15 @@ export class StdioServiceAdapter extends Role implements FeatServiceAdapter {
     super(config, hostConfig);
     this.faults = catalog;
   }
-  /** Arm a fault: kind = "<operation>.<fault>"; a count of n is times n, `until reset` is untilReset; the detail goes as is. */
+  /**
+   * Arm a fault: kind = "<operation>.<fault>"; a count of n is times n, `until reset` is untilReset, a timed fault
+   * (ADR-0023 amendment) is forMs alone, never with untilReset; the detail goes as is.
+   */
   async fault(arm: FaultArm): Promise<void> {
     await this.call("fault", {
       service: this.key,
       kind: `${arm.operation}.${arm.fault}`,
-      ...(arm.times === "reset" ? { untilReset: true } : { times: arm.times }),
+      ...(arm.forMs !== undefined ? { forMs: arm.forMs } : arm.times === "reset" ? { untilReset: true } : { times: arm.times }),
       ...(arm.detail !== undefined ? { detail: arm.detail } : {}),
     });
   }

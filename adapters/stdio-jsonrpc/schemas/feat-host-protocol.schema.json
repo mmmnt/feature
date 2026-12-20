@@ -291,15 +291,20 @@
             "type": "object",
             "required": ["service", "kind"],
             "additionalProperties": false,
-            "description": "Arm a fault (fault shape C, founder ruling 2026-11-13): times n applies it to the next n calls; untilReset holds it until the next reset; neither is once. times and untilReset are exclusive. detail is the spec's fault detail, carried opaquely; the host applies the fault only where the detail matches (e.g. { stream } restricts it to that stream).",
+            "description": "Arm a fault (fault shape C, founder ruling 2026-11-13): times n applies it to the next n calls; untilReset holds it until the next reset; neither is once. times and untilReset are exclusive. detail is the spec's fault detail, carried opaquely; the host applies the fault only where the detail matches (e.g. { stream } restricts it to that stream). forMs holds the fault on every matching call until that many milliseconds of wall time have passed since the host answered this request, then drops it; reset drops it earlier (ADR-0023 amendment, timed faults). forMs is exclusive with times and with untilReset.",
             "properties": {
               "service": { "$ref": "#/definitions/service" },
               "kind": { "type": "string", "minLength": 1 },
               "times": { "type": "integer", "minimum": 1 },
               "untilReset": { "const": true },
+              "forMs": { "type": "integer", "minimum": 1 },
               "detail": { "type": "object" }
             },
-            "not": { "properties": { "times": true, "untilReset": true }, "required": ["times", "untilReset"] }
+            "allOf": [
+              { "not": { "properties": { "times": true, "untilReset": true }, "required": ["times", "untilReset"] } },
+              { "not": { "properties": { "forMs": true, "times": true }, "required": ["forMs", "times"] } },
+              { "not": { "properties": { "forMs": true, "untilReset": true }, "required": ["forMs", "untilReset"] } }
+            ]
           }
         }
       }
