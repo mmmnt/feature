@@ -80,8 +80,8 @@ feat 1.0
 # namespace's own proxy: Toxiproxy's global reset (POST /reset) would clear other hosts' faults,
 # so the library never calls it.
 #
-# AMENDMENT DRAFT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt founder
-# 2026-12-19, verbatim "agreed"; status of this amendment: draft, awaiting the founder's flip here). TF-1: the owner of
+# AMENDMENT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt founder
+# 2026-12-19, verbatim "agreed"; agreed by the founder 2026-12-20, verbatim "agreed": Q1 to Q8 as recommended, Q2 INVALID_REQUEST). TF-1: the owner of
 # a fault heals it. arm(fault, detail?, { forMs }?) arms as today and, with forMs, schedules this proxy's disarm()
 # forMs milliseconds of wall time after the arm resolved (an unref'd timer, so it never keeps a process alive).
 # disarm() and close() cancel a pending heal. armed() no longer lists a fault once it has healed. Because disarm()
@@ -98,7 +98,7 @@ spec SPEC-FPX-001 "Fault-proxy library: transport faults for the product adapter
 context Toolchain
 aggregate Adapters
 type infrastructure
-status draft
+status agreed
 
 construct:
   handler at adapters/fault-proxy/src/index.ts

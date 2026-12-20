@@ -44,8 +44,8 @@ feat 1.0
 # trigger -> stopCapture -> firedFaults -> diff. Executes run before arming, so setup that calls
 # the faulted operation is never hit; arming is before the window, so it is never a capture.
 #
-# AMENDMENT DRAFT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt
-# founder 2026-12-19, verbatim "agreed"; status of this amendment: draft, awaiting the founder's flip here).
+# AMENDMENT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt
+# founder 2026-12-19, verbatim "agreed"; agreed by the founder 2026-12-20, verbatim "agreed": Q1 to Q8 as recommended, Q2 INVALID_REQUEST).
 # WHAT CHANGES (and nothing else):
 #  1. Types: FaultCount gains "for". Fault (the IR) and FaultArm gain `forMs?: number`, present only with
 #     times "reset". The array shape of a catalog entry still declares once, times and reset only, so an
@@ -77,7 +77,7 @@ spec SPEC-RT-003 "Harness: fault arming, consumption and refusal"
 context Toolchain
 aggregate Runtime
 type infrastructure
-status draft
+status agreed
 
 construct:
   handler at packages/feat-runtime/src/harness.ts

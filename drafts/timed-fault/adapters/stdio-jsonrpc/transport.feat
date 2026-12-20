@@ -53,8 +53,8 @@ feat 1.0
 # The harness keeps only the response role's as the case's response. Any other shape violates the closed result.
 # Widening only: every existing host's {} still conforms; the version stays 2.
 #
-# AMENDMENT DRAFT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt founder
-# 2026-12-19, verbatim "agreed"; status of this amendment: draft, awaiting the founder's flip here). The `fault`
+# AMENDMENT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt founder
+# 2026-12-19, verbatim "agreed"; agreed by the founder 2026-12-20, verbatim "agreed": Q1 to Q8 as recommended, Q2 INVALID_REQUEST). The `fault`
 # request's params gain `forMs` { integer, minimum 1 }, exclusive with `times` and with `untilReset`. Its description
 # gains: "forMs holds the fault on every matching call until that many milliseconds of wall time have passed since the
 # host answered this request, then drops it; reset drops it earlier." The protocol version stays 2: the field is
@@ -70,7 +70,7 @@ spec SPEC-RPC-001 "Exchange one request with a spec host"
 context Toolchain
 aggregate Host
 type command
-status draft
+status agreed
 
 construct:
   handler at adapters/stdio-jsonrpc/src/exchange.ts

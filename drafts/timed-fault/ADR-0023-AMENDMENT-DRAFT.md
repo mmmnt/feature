@@ -1,9 +1,8 @@
-# ADR-0023 amendment (DRAFT) — timed faults, `for <n>ms` / `for <n>s`
+# ADR-0023 amendment (agreed) — timed faults, `for <n>ms` / `for <n>s`
 
-Status: draft. Requested by flmnt as EXT-19 (flmnt issue #560). The flmnt founder agreed the rulings TF-1 to TF-8 on
+Status: agreed by the founder 2026-12-20, verbatim "agreed" (Q1 to Q8 of RULINGS.md as recommended, Q2 INVALID_REQUEST). Requested by flmnt as EXT-19 (flmnt issue #560). The flmnt founder agreed the rulings TF-1 to TF-8 on
 2026-12-19, verbatim "agreed" (the TF-n of flmnt `docs/drafts/timed-fault/README.md`), on top of flmnt decision
-0756b6f6 (FD-3 (a), the form `fault graph Connection Partition for <duration>`). This text, and the spec amendments in
-this folder, await the founder's flip in this repository. On the flip, the item below is appended to ADR-0023's
+0756b6f6 (FD-3 (a), the form `fault graph Connection Partition for <duration>`). At build, the item below is appended to ADR-0023's
 "Amendments by later rulings" and the index line for ADR-0023 gains "timed faults".
 
 ## The amendment item

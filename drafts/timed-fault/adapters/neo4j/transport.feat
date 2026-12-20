@@ -19,8 +19,8 @@ feat 1.0
 # work, and an absence under a fault is still provable. Whether the fault was consumed is
 # unobserved (the proxy reports bytes, not activations: DESIGN.md of the fault-proxy library).
 #
-# AMENDMENT DRAFT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt founder
-# 2026-12-19, verbatim "agreed"; status of this amendment: draft, awaiting the founder's flip here). With options.proxy
+# AMENDMENT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt founder
+# 2026-12-19, verbatim "agreed"; agreed by the founder 2026-12-20, verbatim "agreed": Q1 to Q8 as recommended, Q2 INVALID_REQUEST). With options.proxy
 # the catalog declares Connection Timeout, ConnectionReset and Partition as ["reset", "for"] (open question Q5 of
 # drafts/timed-fault/RULINGS.md: all three, or Partition only). fault() passes forMs through to the fault-proxy
 # library (SPEC-FPX-001 as amended), which heals the path by its own disarm. once and times stay refused. The script
@@ -31,7 +31,7 @@ spec SPEC-ADPNEO-002 "Neo4j adapter: transport faults on the system's path"
 context Toolchain
 aggregate Adapters
 type infrastructure
-status draft
+status agreed
 
 construct:
   handler at adapters/neo4j/src/index.ts

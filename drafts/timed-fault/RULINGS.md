@@ -1,7 +1,10 @@
 # EXT-19 timed faults: rulings workshop (draft)
 
 Requested by flmnt as EXT-19 (flmnt issue #560), for its rank 217 write scenario
-(`fault graph Connection Partition for 1500ms`). Status: draft, not agreed. Nothing here is built.
+(`fault graph Connection Partition for 1500ms`). Status: AGREED by the founder 2026-12-20, verbatim "agreed": Q1 to Q8 as recommended below, Q2 INVALID_REQUEST (relayed
+by the flmnt coordinator; the flmnt memory was unreachable, so no decision id is cited). Build part 1 (SPEC-CORE-001,
+exemplar #15, SPEC-RT-003, SPEC-ANL-002, SPEC-RPC-001, SPEC-GRM-001) runs natively and moves each spec home as it is
+built; part 2 (SPEC-FPX-001, SPEC-ADPNEO-002, SPEC-ADPKUR-002) stays here, agreed, until a container slot (Q8).
 
 Drafts in this folder:
 

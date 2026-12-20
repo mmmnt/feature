@@ -1,6 +1,6 @@
 feat 1.0
 
-# SPEC-ANL-002 (NEW, DRAFT) — the lint half of FAULT_OVERLAP. EXT-19, ADR-0023 amendment "Timed faults"; flmnt
+# SPEC-ANL-002 (NEW; agreed by the founder 2026-12-20, verbatim "agreed": Q1 to Q8 as recommended, Q2 INVALID_REQUEST) — the lint half of FAULT_OVERLAP. EXT-19, ADR-0023 amendment "Timed faults"; flmnt
 # ruling TF-5 (a), agreed by the flmnt founder 2026-12-19, verbatim "agreed": a timed fault together with any other
 # fault on the same service and operation in one case is refused as FAULT_OVERLAP, at lint and at preflight
 # (SPEC-RT-003 amended is the preflight half). The reason is fault-proxy's heal: it is proxy-wide (enable the proxy,
@@ -20,7 +20,7 @@ spec SPEC-ANL-002 "Lint: a timed fault beside another fault on the same operatio
 context Toolchain
 aggregate Analyze
 type infrastructure
-status draft
+status agreed
 
 construct:
   handler at packages/feat-analyze/src/index.ts

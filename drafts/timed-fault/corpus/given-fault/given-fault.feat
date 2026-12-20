@@ -7,8 +7,8 @@ feat 1.0
 # a recovery that writes once, and a fault that holds for the whole case. A fault that is
 # armed and never consumed fails the case (the scenario did not exercise what it claims).
 #
-# AMENDMENT DRAFT (EXT-19, the timed fault; flmnt rulings TF-1 to TF-5, agreed 2026-12-19). Status of
-# this amendment: draft, awaiting the founder's flip in this repository. One scenario is added: a fault
+# AMENDMENT (EXT-19, the timed fault; flmnt rulings TF-1 to TF-5, agreed 2026-12-19). Agreed by
+# the founder 2026-12-20, verbatim "agreed" (Q1 to Q8 as recommended, Q2 INVALID_REQUEST). One scenario is added: a fault
 # that holds for a stated wall-clock time and then heals, `for <n>ms` or `for <n>s`. The IR gains
 # `forMs` beside `times: "reset"` (given-fault.ir.json is regenerated at build). The enforce block
 # gains the retry line the new scenario exercises. Every other scenario is unchanged.

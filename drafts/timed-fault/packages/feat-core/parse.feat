@@ -91,8 +91,8 @@ feat 1.0
 # contains line could change how its service's has records are compared). Three refusal fixtures (SPEC-BAD-164 to
 # -166); no IR changes.
 #
-# AMENDMENT DRAFT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt
-# founder 2026-12-19, verbatim "agreed"; status of this amendment: draft, awaiting the founder's flip here). A fault
+# AMENDMENT (ADR-0023 amendment "Timed faults", EXT-19; flmnt rulings TF-1 to TF-5, agreed by the flmnt
+# founder 2026-12-19, verbatim "agreed"; agreed by the founder 2026-12-20, verbatim "agreed": Q1 to Q8 as recommended, Q2 INVALID_REQUEST). A fault
 # line may end `for <n>ms` or `for <n>s`, n an integer of at least 1 written without a sign, a leading zero or a
 # fraction. It is a fourth count, exclusive with once, times <n> and until reset. The IR is times: "reset" plus
 # forMs (n, or n * 1000 for s). Anything else after `for` is MALFORMED_SYNTAX, and so is `for` beside another
@@ -106,7 +106,7 @@ spec SPEC-CORE-001 "Parse a .feat file to BuiltSpec IR"
 context Toolchain
 aggregate Language
 type infrastructure
-status draft
+status agreed
 
 construct:
   handler at packages/feat-core/src/parse.ts
