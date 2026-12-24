@@ -72,3 +72,17 @@ Drafts in this folder:
 - Every amended spec carries `status draft` and its amendment header; every unamended scenario is byte-identical to
   main d9cf6ff, except the six SPEC-CORE-001 refusal rows whose hint's form gains `for`, and the six SPEC-RPC-001
   ArmResult predictions that now state `hostSawForMs: absent` (ADR-0038).
+
+## SPEC-ANL-002 amendment (draft, 2026-12-24)
+
+`feat audit` fails the agreed SPEC-ANL-002 on rule B2: its enforce line `rejects FAULT_OVERLAP` is predicted by no
+scenario, because every scenario drives the rule (`LintFaults`, `response OK LintResult { level: "error" }`). Founder
+ruling 2026-12-24, verbatim: "keep the rejection, fix the root cause, make sure we have a surace to assert in the
+scenario". The draft `packages/feat-analyze/lint-fault-overlap.feat` (+ contract, `feat.config.change.patch`) keeps
+the enforce block and the six agreed scenarios byte for byte and adds the surface the header already names: the
+`feat lint` command, which exits 1 on an error finding. A new probe `LintFaultLines` runs the CLI on a throwaway spec
+(as SPEC-INIT-001's `InitProject` runs `feat init`) and answers `ERR LintRefusal { code, exit, errors, finding }`;
+two `predict rejection FAULT_OVERLAP` scenarios and one clean pass go through it. ADR-0023's text ("at lint
+(SPEC-ANL-002) and at preflight (SPEC-RT-003)") and the IR and Host Protocol schemas are unchanged. Checked with a
+scratch config over the draft (main's config plus the patch): `feat lint` 0 errors, `feat audit` 0 errors (B2
+clears; the live spec fails B2 today), `feat generate` compiles the suite. Status draft until the founder flips it.
