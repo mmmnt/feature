@@ -86,3 +86,13 @@ two `predict rejection FAULT_OVERLAP` scenarios and one clean pass go through it
 (SPEC-ANL-002) and at preflight (SPEC-RT-003)") and the IR and Host Protocol schemas are unchanged. Checked with a
 scratch config over the draft (main's config plus the patch): `feat lint` 0 errors, `feat audit` 0 errors (B2
 clears; the live spec fails B2 today), `feat generate` compiles the suite. Status draft until the founder flips it.
+
+Revision (2026-12-24). Asked whether the three agreed overlap scenarios stay on the rule probe (a) or move to the
+command surface as refusals (b), the founder answered, verbatim: "b" (flmnt decision e8b83c39 follows up). The draft
+now predicts every overlapping input as `predict rejection FAULT_OVERLAP` through `LintFaultLines`, with
+`response ERR LintRefusal { code, exit: 1, errors, finding }` and `filesystem has []`: the three agreed scenarios keep
+their titles and finding texts byte for byte, with their faults written as fault lines. The first of the two added
+refusals duplicated "a timed fault after another fault on the same operation is an error naming both" and is merged
+into it; the two-pair scenario (errors 2) and the clean pass stay. The three silence scenarios stay on `LintFaults`.
+No contract schema became unused: LintResult serves the silence scenarios. Re-checked: `feat lint` 0 errors,
+`feat audit` 0 errors (B2 clear).
