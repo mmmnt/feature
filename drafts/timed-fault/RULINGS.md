@@ -96,3 +96,7 @@ refusals duplicated "a timed fault after another fault on the same operation is 
 into it; the two-pair scenario (errors 2) and the clean pass stay. The three silence scenarios stay on `LintFaults`.
 No contract schema became unused: LintResult serves the silence scenarios. Re-checked: `feat lint` 0 errors,
 `feat audit` 0 errors (B2 clear).
+
+Agreed (2026-12-24). Asked "Should I move SPEC-ANL-002 to agreed as revised?", the founder answered, verbatim:
+"yes". The spec moves home to `packages/feat-analyze/lint-fault-overlap.feat` with `status agreed`, its contract
+beside it, and the `LintFaultLines` route in `feat.config.json` (the patch is applied and removed).
