@@ -2,6 +2,25 @@
 
 The extension is released at the toolchain's version; these are the toolchain's changes (`@mmmnt/feature`).
 
+## 0.19.0
+
+### Minor Changes
+
+- feat: EXT-19 timed faults, build 2 — fault-proxy heals a timed arm by its own disarm, and the Neo4j and Kurrent adapters declare `for` on their Connection faults ([#40](https://github.com/mmmnt/feature/issues/40))
+
+- feat: EXT-19 timed faults, build 1 — `for <n>ms|s` fault lines through parse, harness, lint, the stdio protocol and the grammar ([#38](https://github.com/mmmnt/feature/issues/38))
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-analyze@0.19.0
+  - @mmmnt/feat-core@0.19.0
+  - @mmmnt/feat-derive@0.19.0
+  - @mmmnt/feat-emit-ts@0.19.0
+  - @mmmnt/feat-runner@0.19.0
+  - @mmmnt/feat-runtime@0.19.0
+  - @mmmnt/feat-types@0.19.0
+
 ## 0.18.1
 
 ### Patch Changes
