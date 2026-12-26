@@ -1,5 +1,22 @@
 # @mmmnt/feature
 
+## 0.19.0
+
+### Minor Changes
+
+- feat: EXT-19 timed faults, build 1 — `for <n>ms|s` fault lines through parse, harness, lint, the stdio protocol and the grammar ([#38](https://github.com/mmmnt/feature/issues/38))
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-analyze@0.19.0
+  - @mmmnt/feat-core@0.19.0
+  - @mmmnt/feat-derive@0.19.0
+  - @mmmnt/feat-emit-ts@0.19.0
+  - @mmmnt/feat-runner@0.19.0
+  - @mmmnt/feat-runtime@0.19.0
+  - @mmmnt/feat-types@0.19.0
+
 ## 0.18.1
 
 ### Patch Changes
