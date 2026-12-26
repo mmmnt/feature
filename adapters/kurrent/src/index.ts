@@ -27,6 +27,7 @@ import type { ReadPosition } from "@kurrent/kurrentdb-client";
 import type {
   CapturedRecord,
   FaultArm,
+  FaultCount,
   FaultCatalog,
   FeatServiceAdapter,
   ReadQuery,
@@ -275,7 +276,7 @@ class KurrentAdapter implements FeatServiceAdapter {
     this.key = config.key ?? "kurrent";
     this.registry = config.registry;
 
-    const catalog: Record<string, Record<string, readonly ("once" | "times" | "reset")[]>> = {
+    const catalog: Record<string, Record<string, readonly FaultCount[]>> = {
       AppendToStream: { WRONG_EXPECTED_VERSION: ["reset"], ACCESS_DENIED: ["reset"] },
     };
     const proxy = this.options.proxy;
@@ -289,7 +290,11 @@ class KurrentAdapter implements FeatServiceAdapter {
         ...(proxy.metrics !== undefined ? { metrics: proxy.metrics } : {}),
         ...(proxy.runtime !== undefined ? { runtime: proxy.runtime } : {}),
       });
-      catalog.Connection = Object.fromEntries(this.proxy.catalog.map((f: string) => [f, ["reset" as const]]));
+      // EXT-19: Timeout, ConnectionReset and Partition can be timed (the fault-proxy library heals them by its own
+      // disarm); BrokerLoss holds until reset only.
+      catalog.Connection = Object.fromEntries(
+        this.proxy.catalog.map((f: string) => [f, (CONNECTION_FAULTS as readonly string[]).includes(f) ? (["reset", "for"] as const) : (["reset"] as const)]),
+      );
     }
     this.faults = catalog;
   }
@@ -301,6 +306,11 @@ class KurrentAdapter implements FeatServiceAdapter {
   /** The address the system under test connects to when `options.proxy` is configured (host side of the proxy). */
   proxyListen(): string | undefined {
     return this.opened?.listen;
+  }
+
+  /** The Connection faults armed on the proxy now: empty once a timed fault has healed (EXT-19). */
+  proxyArmed(): readonly string[] {
+    return this.proxy?.armed() ?? [];
   }
 
   // ── naming ────────────────────────────────────────────────────────────────
@@ -710,12 +720,16 @@ class KurrentAdapter implements FeatServiceAdapter {
     if (entry === undefined) {
       throw new KurrentAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' is not in the catalog (${this.describeCatalog()})`);
     }
+    const declared = entry.includes("for") ? "until reset and for" : "until reset";
     if (arm.times !== "reset") {
       const asked = arm.times === 1 ? "once" : `times ${arm.times}`;
-      throw new KurrentAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' declares only until reset, not ${asked}`);
+      throw new KurrentAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' declares only ${declared}, not ${asked}`);
+    }
+    if (arm.forMs !== undefined && !entry.includes("for")) {
+      throw new KurrentAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' declares only ${declared}, not for ${arm.forMs}ms`);
     }
     if (arm.operation === "Connection") {
-      await this.proxy!.arm(arm.fault);
+      await this.proxy!.arm(arm.fault, {}, arm.forMs !== undefined ? { forMs: arm.forMs } : {});
       return;
     }
     const stream = arm.detail?.stream;

@@ -20,6 +20,14 @@ export interface ArmDetail {
   mode?: BrokerLossMode;
 }
 
+export interface ArmOptions {
+  /**
+   * A timed fault (EXT-19, ADR-0023 amendment): the library heals it by its own disarm() once forMs milliseconds of
+   * wall time have passed since arm() resolved. disarm() and close() cancel a pending heal. BrokerLoss takes none.
+   */
+  forMs?: number;
+}
+
 export interface FaultProxyOptions {
   /** Toxiproxy API base URL, e.g. http://127.0.0.1:8474. */
   api: string;
@@ -47,7 +55,7 @@ export type Traffic = "unobserved" | { received: number; sent: number };
 export interface FaultProxy {
   readonly catalog: readonly FaultName[];
   open(): Promise<OpenProxy>;
-  arm(fault: string, detail?: ArmDetail): Promise<void>;
+  arm(fault: string, detail?: ArmDetail, options?: ArmOptions): Promise<void>;
   disarm(): Promise<void>;
   armed(): readonly FaultName[];
   /**
@@ -117,6 +125,13 @@ export function createFaultProxy(options: FaultProxyOptions): FaultProxy {
   let armedFaults: FaultName[] = [];
   let brokerMode: BrokerLossMode | undefined;
   let baseline: { received: number; sent: number } | undefined;
+  // Pending heals of timed arms (EXT-19). disarm() is proxy-wide, so a heal ends every fault of this proxy; the
+  // harness's FAULT_OVERLAP refusal keeps a timed fault from sharing the proxy with another.
+  const heals = new Set<NodeJS.Timeout>();
+  const cancelHeals = (): void => {
+    for (const t of heals) clearTimeout(t);
+    heals.clear();
+  };
 
   const unreachable = (e: unknown): FaultProxyError =>
     new FaultProxyError("PROXY_UNREACHABLE", `the Toxiproxy api at ${api} did not answer: ${e instanceof Error ? e.message : String(e)}`);
@@ -183,7 +198,7 @@ export function createFaultProxy(options: FaultProxyOptions): FaultProxy {
     return { received, sent };
   }
 
-  return {
+  const self: FaultProxy = {
     catalog,
 
     async open(): Promise<OpenProxy> {
@@ -202,11 +217,15 @@ export function createFaultProxy(options: FaultProxyOptions): FaultProxy {
       return { name, listen: fresh.listen, upstream: fresh.upstream };
     },
 
-    async arm(fault: string, detail: ArmDetail = {}): Promise<void> {
+    async arm(fault: string, detail: ArmDetail = {}, options: ArmOptions = {}): Promise<void> {
       if (!(catalog as readonly string[]).includes(fault)) {
         throw new FaultProxyError("FAULT_UNSUPPORTED", `the fault '${fault}' is not in the catalog (${catalog.join(", ")})`);
       }
       const f = fault as FaultName;
+      const { forMs } = options;
+      if (forMs !== undefined && f === "BrokerLoss") {
+        throw new FaultProxyError("FAULT_UNSUPPORTED", `the fault 'BrokerLoss' takes no duration (for ${forMs}ms): it holds until disarm`);
+      }
       const p = opened();
       baseline = await readCounters();
       if (f === "Timeout" || f === "ConnectionReset") {
@@ -239,10 +258,23 @@ export function createFaultProxy(options: FaultProxyOptions): FaultProxy {
         brokerMode = mode;
       }
       armedFaults = [...armedFaults.filter((x) => x !== f), f];
+      if (forMs !== undefined) {
+        // The owner of the fault heals it (TF-1): this proxy's own disarm, forMs of wall time after the arm resolved.
+        // Unref'd, so a pending heal never keeps a process alive.
+        const t = setTimeout(() => {
+          heals.delete(t);
+          self.disarm().catch(() => {
+            // A heal that cannot reach Toxiproxy leaves the fault listed by armed(), which is what a caller sees.
+          });
+        }, forMs);
+        t.unref();
+        heals.add(t);
+      }
     },
 
     async disarm(): Promise<void> {
       // Proxy-scoped on purpose: Toxiproxy's global reset would clear other hosts' faults.
+      cancelHeals();
       const p = opened();
       await call(async () => {
         const rows = (await toxiproxy.getApi().get<ToxicRow[]>(`${api}/proxies/${name}/toxics`)).data;
@@ -271,9 +303,10 @@ export function createFaultProxy(options: FaultProxyOptions): FaultProxy {
     },
 
     async close(): Promise<void> {
+      cancelHeals();
       if (proxy === undefined) return;
       try {
-        await this.disarm();
+        await self.disarm();
       } finally {
         await call(async () => {
           try {
@@ -286,4 +319,5 @@ export function createFaultProxy(options: FaultProxyOptions): FaultProxy {
       }
     },
   };
+  return self;
 }

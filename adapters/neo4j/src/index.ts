@@ -21,6 +21,7 @@ import type { FaultProxy, OpenProxy } from "@mmmnt/feat-fault-proxy";
 import type {
   CapturedRecord,
   FaultArm,
+  FaultCount,
   FaultCatalog,
   FeatServiceAdapter,
   ReadQuery,
@@ -227,7 +228,7 @@ class Neo4jAdapter implements FeatServiceAdapter {
     this.settleTimeoutMs = this.options.settleTimeoutMs ?? 5000;
     this.tag = `feat-instrument-${ns}`;
 
-    const catalog: Record<string, Record<string, readonly ("once" | "times" | "reset")[]>> = {
+    const catalog: Record<string, Record<string, readonly FaultCount[]>> = {
       Write: { UNIQUE_CONSTRAINT_VIOLATION: ["reset"] },
     };
     const proxy = this.options.proxy;
@@ -241,7 +242,8 @@ class Neo4jAdapter implements FeatServiceAdapter {
         ...(proxy.metrics !== undefined ? { metrics: proxy.metrics } : {}),
         ...(proxy.runtime !== undefined ? { runtime: proxy.runtime } : {}),
       });
-      catalog.Connection = Object.fromEntries(CONNECTION_FAULTS.map((f) => [f, ["reset" as const]]));
+      // EXT-19: every Connection fault can be timed; the fault-proxy library heals it by its own disarm.
+      catalog.Connection = Object.fromEntries(CONNECTION_FAULTS.map((f) => [f, ["reset", "for"] as const]));
     }
     this.faults = catalog;
   }
@@ -253,6 +255,11 @@ class Neo4jAdapter implements FeatServiceAdapter {
   /** The address the system under test connects to when `options.proxy` is configured (host side of the proxy). */
   proxyListen(): string | undefined {
     return this.opened?.listen;
+  }
+
+  /** The Connection faults armed on the proxy now: empty once a timed fault has healed (EXT-19). */
+  proxyArmed(): readonly string[] {
+    return this.proxy?.armed() ?? [];
   }
 
   // ── naming ────────────────────────────────────────────────────────────────
@@ -701,12 +708,16 @@ class Neo4jAdapter implements FeatServiceAdapter {
     if (entry === undefined) {
       throw new Neo4jAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' is not in the catalog (${this.describeCatalog()})`);
     }
+    const declared = entry.includes("for") ? "until reset and for" : "until reset";
     if (arm.times !== "reset") {
       const asked = arm.times === 1 ? "once" : `times ${arm.times}`;
-      throw new Neo4jAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' declares only until reset, not ${asked}`);
+      throw new Neo4jAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' declares only ${declared}, not ${asked}`);
+    }
+    if (arm.forMs !== undefined && !entry.includes("for")) {
+      throw new Neo4jAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' declares only ${declared}, not for ${arm.forMs}ms`);
     }
     if (arm.operation === "Connection") {
-      await this.proxy!.arm(arm.fault);
+      await this.proxy!.arm(arm.fault, {}, arm.forMs !== undefined ? { forMs: arm.forMs } : {});
       return;
     }
     const property = arm.detail?.property;

@@ -189,10 +189,19 @@ function proxyEnvironment() {
       const r = await fetch(`${api}/version`);
       if (!r.ok) throw new Error(String(r.status));
     });
+    // Ready means the agent ANSWERED: Docker Desktop's port proxy accepts a connection to a published port before
+    // anything listens inside, and closes it once the inner dial fails, so a bare connect proves nothing and a first
+    // request sent too early is lost. The probe request names a closed port, so the agent answers with a driver error.
     await until("the peer agent", () => new Promise((resolve, reject) => {
       const s = net.connect(controlPort, "127.0.0.1");
-      s.on("connect", () => { s.destroy(); resolve(); });
+      let buf = "";
+      s.on("connect", () => s.write(JSON.stringify({ uri: "bolt://127.0.0.1:1", user: "x", pass: "x", label: "Ready", keyprop: "k", key: "k", ns: "ready" }) + "\n"));
+      s.on("data", (d) => {
+        buf += d;
+        if (buf.includes("\n")) { s.destroy(); resolve(); }
+      });
       s.on("error", reject);
+      s.on("close", () => { if (!buf.includes("\n")) reject(new Error("closed before the agent answered")); });
     }));
     return { tox, peer, api, controlPort };
   })();
@@ -520,9 +529,18 @@ async function run(input, mode) {
             const eq = b.indexOf("=");
             detail = eq < 0 ? { property: b } : { property: b.slice(0, eq), value: b.slice(eq + 1) };
           }
-          const times = count === undefined || count === "reset" ? "reset" : count === "once" ? 1 : Number(count.replace("times", ""));
-          await adapter(l).fault({ operation, fault, ...(detail !== undefined ? { detail } : {}), times });
-          trace.push(`fault:${l}:${a}`);
+          // (amendment EXT-19) fault:<ns>:Connection.<Fault>:for<ms> arms a timed fault: until reset plus forMs.
+          const forMs = count !== undefined && /^for[0-9]+$/.test(count) ? Number(count.slice(3)) : undefined;
+          const times = count === undefined || count === "reset" || forMs !== undefined ? "reset" : count === "once" ? 1 : Number(count.replace("times", ""));
+          await adapter(l).fault({ operation, fault, ...(detail !== undefined ? { detail } : {}), times, ...(forMs !== undefined ? { forMs } : {}) });
+          trace.push(`fault:${l}:${a}${forMs !== undefined ? `:for${forMs}` : ""}`);
+          break;
+        }
+        case "healed": {
+          // (amendment EXT-19) Waits, with no bound of its own, until the fault-proxy library reports the fault healed.
+          // A heal that never comes fails the scenario at the test's timeout, never as a pass.
+          while (adapter(l).proxyArmed().length > 0) await new Promise((r) => setTimeout(r, 10));
+          trace.push(`healed:${l}`);
           break;
         }
         case "fired": {
