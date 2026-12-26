@@ -17,7 +17,7 @@ in the repository.
 | ADR | Decision |
 | --- | --- |
 | [ADR-0022](ADR-0022-uppercamel-rejection-ids.md) | Rejection ids may be UPPER_SNAKE or UpperCamel, kept verbatim and compared case-sensitively. |
-| [ADR-0023](ADR-0023-adapter-interface-v2.md) | Adapter interface v2: observation modes, the scenario clock, fault injection. |
+| [ADR-0023](ADR-0023-adapter-interface-v2.md) | Adapter interface v2: observation modes, the scenario clock, fault injection; amended 2026-12-20 with timed faults, `for <n>ms` / `for <n>s`, healed by the fault's owner, with the capture window open until the heal. |
 | [ADR-0024](ADR-0024-tier-bindings.md) | Tier bindings: one set of specs, an overlay config per environment. |
 | [ADR-0025](ADR-0025-given-written-order.md) | A given's seed and execute lines run in written order, recorded in the IR as `given.order`. |
 | [ADR-0026](ADR-0026-local-vitest.md) | The runner runs the project's own vitest, resolved from the root, and never fetches one; no vitest is `VITEST_NOT_INSTALLED`, exit 2. |

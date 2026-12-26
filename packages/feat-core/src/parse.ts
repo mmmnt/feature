@@ -279,24 +279,66 @@ function parseLiteralObject(c: ValueCursor): Record<string, unknown> {
   return out;
 }
 
-const FAULT_FORM = "fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset]";
+const FAULT_FORM = "fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset | for <n>ms | for <n>s]";
 
-// ADR-0023: `fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset]`.
-// <Operation> is UpperCamel, <Fault> UpperCamel or UPPER_SNAKE; `times` is always present in the IR.
+// ADR-0023: `fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset | for <n>ms | for <n>s]`.
+// <Operation> is UpperCamel, <Fault> UpperCamel or UPPER_SNAKE; `times` is always present in the IR. A timed fault
+// (ADR-0023 amendment "Timed faults", EXT-19) is times "reset" plus forMs, in milliseconds.
+/**
+ * The count that ends a fault line, read by a scan back from the end, in linear time: one or more spaces or tabs, then
+ * `once`, `times <n>`, `until reset`, `for <n>ms` or `for <n>s` (spaces or tabs between the words) at the very end.
+ * `start` is where the run of blanks before the count begins. It accepts exactly what the regex
+ * /[ \t]+(once|times[ \t]+([1-9][0-9]*)|until[ \t]+reset|for[ \t]+([1-9][0-9]*)(ms|s))$/ did, which was quadratic in
+ * a long run of blanks that no count ends (CodeQL js/polynomial-redos).
+ */
+function faultCountTail(t: string): { start: number; times: number | "reset"; forMs?: number } | undefined {
+  const blank = (i: number) => t[i] === " " || t[i] === "\t";
+  // The word ending at `end` and the start of the run of blanks before it; undefined when the word is empty or no
+  // blank precedes it.
+  const word = (end: number): { text: string; before: number } | undefined => {
+    let s = end;
+    while (s > 0 && !blank(s - 1)) s--;
+    if (s === end || s === 0) return undefined;
+    let b = s;
+    while (b > 0 && blank(b - 1)) b--;
+    return { text: t.slice(s, end), before: b };
+  };
+  const last = word(t.length);
+  if (!last) return undefined;
+  if (last.text === "once") return { start: last.before, times: 1 };
+  const prev = () => word(last.before);
+  if (last.text === "reset") {
+    const w = prev();
+    return w?.text === "until" ? { start: w.before, times: "reset" } : undefined;
+  }
+  if (/^[1-9][0-9]*$/.test(last.text)) {
+    const w = prev();
+    return w?.text === "times" ? { start: w.before, times: Number(last.text) } : undefined;
+  }
+  const timed = /^([1-9][0-9]*)(ms|s)$/.exec(last.text);
+  if (timed) {
+    const w = prev();
+    return w?.text === "for" ? { start: w.before, times: "reset", forMs: Number(timed[1]) * (timed[2] === "s" ? 1000 : 1) } : undefined;
+  }
+  return undefined;
+}
+
 function parseFaultLine(t: string, line: number): Record<string, unknown> {
   let times: number | "reset" = 1;
+  let forMs: number | undefined;
   let head = t;
-  const tail = /[ \t]+(once|times[ \t]+([1-9][0-9]*)|until[ \t]+reset)$/.exec(t);
+  const tail = faultCountTail(t);
   if (tail) {
-    head = t.slice(0, tail.index);
-    if (tail[2] !== undefined) times = Number(tail[2]);
-    else if (tail[1]!.startsWith("until")) times = "reset";
+    head = t.slice(0, tail.start);
+    times = tail.times;
+    forMs = tail.forMs;
   }
   const m = /^fault[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+([A-Z][A-Za-z0-9]*)[ \t]+([A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9_]*)(?:[ \t]+(\{[\s\S]*\}))?$/.exec(head);
   if (!m) throw new ParseFailure("MALFORMED_SYNTAX", `Malformed fault line: '${t}'.`, line, `Form: ${FAULT_FORM}`);
   const fault: Record<string, unknown> = { service: m[1], operation: m[2], fault: m[3] };
   if (m[4] !== undefined) fault.detail = parseInlinePayload(m[4]);
   fault.times = times;
+  if (forMs !== undefined) fault.forMs = forMs;
   return fault;
 }
 

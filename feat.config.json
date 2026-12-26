@@ -210,6 +210,14 @@
         "module": "packages/feat-analyze/fixtures/probe.mjs",
         "export": "lintNested"
       },
+      "LintFaults": {
+        "module": "packages/feat-analyze/fixtures/probe.mjs",
+        "export": "lintFaults"
+      },
+      "LintFaultLines": {
+        "module": "packages/feature/fixtures/lint-probe.mjs",
+        "export": "lintFaultLines"
+      },
       "Tokenize": {
         "module": "packages/feat-grammar/fixtures/probe.mjs",
         "export": "tokenize"

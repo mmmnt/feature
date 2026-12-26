@@ -279,3 +279,33 @@ export function lintNestedOpen(spec: BuiltSpec, registry: Record<string, object>
   }
   return findings;
 }
+
+/**
+ * SPEC-ANL-002 (ADR-0023 amendment "Timed faults"): a timed fault (one with forMs) beside any other fault of the same
+ * service and operation in one scenario is the error FAULT_OVERLAP: fault-proxy's heal is proxy-wide, so the timed heal
+ * would end the other fault silently. One finding per pair, at the later fault in written order, naming the earlier;
+ * the IR carries no lines, so faults are named by their 1-based position in the given.
+ */
+export function lintFaultOverlap(spec: BuiltSpec): Finding[] {
+  const findings: Finding[] = [];
+  for (const scenario of spec.scenarios ?? []) {
+    const faults = (scenario.given?.faults ?? []) as Array<{ service: string; operation: string; fault: string; forMs?: number }>;
+    const label = (f: { service: string; operation: string; fault: string }) => `${f.service} ${f.operation} ${f.fault}`;
+    for (let j = 1; j < faults.length; j++) {
+      for (let i = 0; i < j; i++) {
+        const a = faults[i]!;
+        const b = faults[j]!;
+        if (a.service !== b.service || a.operation !== b.operation) continue;
+        if (a.forMs === undefined && b.forMs === undefined) continue;
+        findings.push({
+          level: "error",
+          message:
+            `error [FAULT_OVERLAP]: scenario "${scenario.name}" › fault ${j + 1} (${label(b)}) shares ${b.service} ${b.operation} ` +
+            `with fault ${i + 1} (${label(a)}); a timed fault heals the whole path when its time is up, so it cannot share one ` +
+            `with another fault (ADR-0023)`,
+        });
+      }
+    }
+  }
+  return findings;
+}

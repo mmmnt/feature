@@ -151,7 +151,7 @@ export interface HarnessCase {
 
 export { HarnessConfigurationError } from "./errors.js";
 
-const COUNT_WORDS: Record<FaultCount, string> = { once: "once", times: "times n", reset: "until reset" };
+const COUNT_WORDS: Record<FaultCount, string> = { once: "once", times: "times n", reset: "until reset", for: "for <n>ms" };
 
 /** Why an adapter cannot arm this fault (ADR-0023), or undefined when it can. */
 export function faultProblem(adapter: FeatServiceAdapter | undefined, f: Fault): string | undefined {
@@ -167,9 +167,11 @@ export function faultProblem(adapter: FeatServiceAdapter | undefined, f: Fault):
   if (!names.includes(f.fault))
     return `the adapter for '${f.service}' offers no fault '${f.fault}' under '${f.operation}' (offers: ${names.join(", ")})`;
   const counts: readonly FaultCount[] = Array.isArray(entry) ? ["once", "times", "reset"] : (entry as Record<string, readonly FaultCount[]>)[f.fault]!;
-  const wanted: FaultCount = f.times === "reset" ? "reset" : f.times === 1 && counts.includes("once") ? "once" : "times";
+  // A timed fault (ADR-0023 amendment) counts as "for", which the array shape never declares.
+  const wanted: FaultCount =
+    f.forMs !== undefined ? "for" : f.times === "reset" ? "reset" : f.times === 1 && counts.includes("once") ? "once" : "times";
   if (!counts.includes(wanted))
-    return `the fault '${f.operation}/${f.fault}' of '${f.service}' declares only ${counts.map((c) => COUNT_WORDS[c]).join(" | ")}, not ${f.times === "reset" ? "until reset" : f.times === 1 ? "once" : `times ${f.times}`}`;
+    return `the fault '${f.operation}/${f.fault}' of '${f.service}' declares only ${counts.map((c) => COUNT_WORDS[c]).join(" | ")}, not ${f.forMs !== undefined ? `for ${f.forMs}ms` : f.times === "reset" ? "until reset" : f.times === 1 ? "once" : `times ${f.times}`}`;
   return undefined;
 }
 
@@ -210,7 +212,30 @@ export function fileCommands(cases: readonly HarnessCase[]): string[] {
   return [...seen];
 }
 
-export async function createHarness(opts: { configPath: string; specPath?: string; cases?: readonly HarnessCase[] }): Promise<Harness> {
+/**
+ * The wall clock the harness measures timed faults on (ADR-0023 amendment, TF-2 and TF-3): monotonic milliseconds and a
+ * timer, the shape of ADR-0041's Clock plus now(). The real clock is the default; a probe injects a manual one so its
+ * scenarios never race wall time.
+ */
+export interface HarnessClock {
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export const systemHarnessClock: HarnessClock = {
+  now: () => performance.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+};
+
+export async function createHarness(opts: {
+  configPath: string;
+  specPath?: string;
+  cases?: readonly HarnessCase[];
+  clock?: HarnessClock;
+}): Promise<Harness> {
+  const wallClock = opts.clock ?? systemHarnessClock;
   const loaded = await loadConfig({ path: opts.configPath });
   if (loaded.status === "ERR") {
     // The loader's own code, as [CODE], like every other refusal (README: exit 2).
@@ -306,6 +331,20 @@ export async function createHarness(opts: { configPath: string; specPath?: strin
         "RANDOM_UNSUPPORTED",
         `${c.anchor}: 'random seed' needs a response adapter with setSeed() — the configured response adapter cannot honour it.`,
       );
+    // ADR-0023 amendment (TF-5): a timed fault heals its path as a whole, so it cannot share a service and operation
+    // with another fault of the case.
+    const faults = c.given?.faults ?? [];
+    for (let j = 1; j < faults.length; j++)
+      for (let i = 0; i < j; i++) {
+        const a = faults[i]!;
+        const b = faults[j]!;
+        if (a.service === b.service && a.operation === b.operation && (a.forMs !== undefined || b.forMs !== undefined))
+          throw new HarnessConfigurationError(
+            "FAULT_OVERLAP",
+            `${c.anchor}: fault ${b.service} ${b.operation} ${b.fault} shares ${b.service} ${b.operation} with fault ${a.service} ${a.operation} ${a.fault}, and a timed fault heals the whole path.`,
+            b.service,
+          );
+      }
     for (const f of c.given?.faults ?? []) {
       const problem = faultProblem(services.get(f.service), f);
       if (problem !== undefined)
@@ -422,9 +461,13 @@ export async function createHarness(opts: { configPath: string; specPath?: strin
 
     // ADR-0023: faults are armed after the seeds and the given executes (setup never consumes them)
     // and before the capture window (arming is never a captured effect), in written order.
+    // A timed fault (ADR-0023 amendment, TF-1) carries its duration; its adapter heals it. The harness notes when
+    // each timed arm resolved, to keep the capture window open until the heal (TF-2).
+    const healedBy: number[] = [];
     for (const f of c.given?.faults ?? []) {
       const { service, ...arm } = f;
       await services.get(service)!.fault!(arm);
+      if (f.forMs !== undefined) healedBy.push(wallClock.now() + f.forMs);
     }
 
     // ── Capture window ──
@@ -468,6 +511,12 @@ export async function createHarness(opts: { configPath: string; specPath?: strin
       // answered one is the response a `response` prediction is compared against.
       if (d.service === "response" && answered) captured = answered;
     }
+
+    // TF-2: the window stays open until every timed fault has healed; a trigger that outlasted them waits for nothing.
+    // Settling after the heal is still each adapter's settle (awaitConvergence below).
+    const lastHeal = Math.max(-Infinity, ...healedBy);
+    const remaining = lastHeal - wallClock.now();
+    if (remaining > 0) await new Promise<void>((resolve) => wallClock.setTimeout(resolve, remaining));
 
     await awaitConvergence(c.prediction.services, config.services, services);
 

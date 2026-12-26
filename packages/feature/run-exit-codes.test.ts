@@ -1,7 +1,7 @@
 // `feat run` exits 2 when the run failed because the harness refused its configuration (README: exit 2
 // is a configuration error), and the refusal's code is in the output — vitest prints only the message.
 import { execFile } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,12 +23,37 @@ function cli(args: string[], opts: { cwd: string; env?: NodeJS.ProcessEnv }): Pr
   });
 }
 
+// The fault project is copied under the OS temp dir and generated and run there, never in this checkout: its
+// generated specs/ping.test.ts written inside packages/ is a FILE_WRITTEN to every generated suite whose filesystem
+// service observes packages/ (SPEC-ANL-002's LintFaultLines scenarios failed in CI on it, with this suite running
+// beside them). Its node_modules links what the fixture resolves from its place in the repository: this package's
+// dependencies over the repository root's, the scoped directories merged.
+function nodeModulesLike(dest: string): void {
+  const sources = [path.resolve(PKG, "../../node_modules"), path.join(PKG, "node_modules")]; // farthest first
+  const links = new Map<string, string>(); // name in dest -> target; a nearer source overwrites a farther one
+  for (const src of sources)
+    for (const name of readdirSync(src)) {
+      if (name.startsWith(".")) continue;
+      if (name.startsWith("@")) for (const pkg of readdirSync(path.join(src, name))) links.set(`${name}/${pkg}`, path.join(src, name, pkg));
+      else links.set(name, path.join(src, name));
+    }
+  for (const [name, target] of links) {
+    mkdirSync(path.dirname(path.join(dest, name)), { recursive: true });
+    symlinkSync(target, path.join(dest, name), "junction");
+  }
+}
+
+const FAULT_TMP = mkdtempSync(path.join(tmpdir(), "feat-fault-"));
+const FAULT_PROJECT = path.join(FAULT_TMP, "fault");
+cpSync(ROOT, FAULT_PROJECT, { recursive: true, filter: (src) => path.basename(src) !== "node_modules" && !src.endsWith(".test.ts") });
+nodeModulesLike(path.join(FAULT_PROJECT, "node_modules"));
+
 function feat(args: string[]): Promise<{ code: number; out: string }> {
-  return cli(args, { cwd: ROOT });
+  return cli(args, { cwd: FAULT_PROJECT });
 }
 
 describe("a harness configuration error during feat run", { timeout: 60_000 }, () => {
-  afterAll(() => rmSync(path.join(ROOT, "specs/ping.test.ts"), { force: true }));
+  afterAll(() => rmSync(FAULT_TMP, { recursive: true, force: true }));
 
   it("exits 2 and names its code (a fault the adapter does not offer)", async () => {
     expect((await feat(["generate"])).code).toBe(0);

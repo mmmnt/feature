@@ -268,7 +268,7 @@
           }
         },
         {
-          "comment": "ADR-0023: fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset]",
+          "comment": "ADR-0023: fault <service> <Operation> <Fault> [{ json }] [once | times <n> | until reset | for <n>ms | for <n>s]",
           "begin": "^\\s*(fault)(?=[ \\t]|$)",
           "beginCaptures": {
             "1": {
@@ -283,6 +283,10 @@
             },
             {
               "match": "(?<=[ \\t])(times)(?=[ \\t]+[0-9]+[ \\t]*$)",
+              "name": "keyword.other.fault-count.feat"
+            },
+            {
+              "match": "(?<=[ \\t])(for)(?=[ \\t]+[0-9]+(?:ms|s)[ \\t]*$)",
               "name": "keyword.other.fault-count.feat"
             },
             {

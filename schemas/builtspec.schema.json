@@ -558,8 +558,15 @@
         "times": {
           "oneOf": [{ "type": "integer", "minimum": 1 }, { "const": "reset" }],
           "description": "Consumption: n calls (1 is the default, `once`), or \"reset\" for every call until the case ends. Always emitted."
+        },
+        "forMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "A timed fault: held for this many milliseconds of wall time after its arm is acknowledged, then healed by the adapter that owns it (ADR-0023 amendment \"Timed faults\"). Present only with times \"reset\"."
         }
-      }
+      },
+      "if": { "required": ["forMs"] },
+      "then": { "properties": { "times": { "const": "reset" } } }
     },
     "invocation": {
       "type": "object",

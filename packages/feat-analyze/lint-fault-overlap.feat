@@ -1,0 +1,143 @@
+feat 1.0
+
+# SPEC-ANL-002 AMENDED (agreed by the founder 2026-12-24, verbatim "yes", as revised) — FAULT_OVERLAP gets a surface where it is a refusal. Founder ruling
+# 2026-12-24, verbatim: "keep the rejection, fix the root cause, make sure we have a surace to assert in the scenario".
+# Revised on the founder's answer to the trade-off (2026-12-24, verbatim "b"; flmnt decision e8b83c39): every
+# overlapping input is a refusal of the command, so no scenario predicts OK for an overlap.
+#
+# THE DEFECT. The enforce line "rejects FAULT_OVERLAP when ..." is the founder's and stays. Every scenario of the
+# agreed text predicts `response OK LintResult { level: "error", ... }`: the spec declared no surface on which
+# FAULT_OVERLAP is a refusal, so no scenario could predict `rejection FAULT_OVERLAP`, and `feat audit` rule B2
+# (packages/feat-analyze/src/index.ts auditSpec: "`rejects FAULT_OVERLAP` is never predicted by any scenario") fails
+# the spec. The agreed text already names the refusing surface in prose (header: "an ERROR (feat lint exits 1)";
+# construct: "feat lint prints each finding under its spec and counts it as an error") but drove only the rule,
+# lintFaultOverlap, which reports a finding as data and refuses nothing.
+#
+# THE SURFACE. The `feat lint` command. It is what ADR-0023's timed-fault amendment and flmnt TF-5 (a) mean by
+# "FAULT_OVERLAP, at lint", and it already refuses: packages/feature/src/commands/lint.ts counts an error-level finding
+# and exits 1. The amendment drives the command the way SPEC-INIT-001 drives `feat init` (packages/feature/init.feat,
+# scenario "a project already initialized is refused and nothing is written": the probe runs the CLI in a throwaway
+# directory and answers its refusal as `response ERR <Error> { code, exit, ... }` beside `filesystem has []`). The
+# preflight half stays SPEC-RT-003's (`predict rejection FAULT_OVERLAP`, response ERR HarnessError); this spec owns
+# the lint half only.
+#
+# What changes: a probe command `LintFaultLines { faults }`, `input LintFaultLinesInput`, `response LintRun` and
+# `error LintRefusal` in the contract, one construct paragraph, two touches. The three overlap scenarios of the agreed
+# text (timed after, timed before, two timed) move off the rule probe `LintFaults` onto the command as
+# `predict rejection FAULT_OVERLAP`: the same faults written as fault lines (times 1 is `once`, times "reset" with
+# forMs is `for <n>ms`, times "reset" alone is `until reset`), the same titles, and each finding text byte for byte.
+# Two scenarios are added through the command: three faults making two pairs (errors 2, and the `s` unit), and one
+# clean pass so that a command refusing everything cannot satisfy the spec. What does not change: the enforce block,
+# the finding text, the rule, and the three silence scenarios, which stay on `LintFaults` byte for byte (a rule that
+# finds nothing answers count 0, as SPEC-ANL-001's LintNested does).
+#
+# The probe `LintFaultLines` (packages/feature/fixtures/lint-probe.mjs, part of the build, not shipped, beside
+# init-probe.mjs) runs the real command. In a throwaway directory under the OS temp dir (never under the repository,
+# so the filesystem service captures nothing) it writes a feat.config.json declaring the services `store` and `graph`
+# and one command `Ping`, a spec `specs/s.feat` with its contract whose one scenario is named "s" and whose given is
+# the input's fault lines as written, runs `feat lint` there (packages/feature/bin/run.js, no network), and removes
+# the directory. It answers from the exit code and stdout: exit 0 is `OK LintRun { exit, errors }`; any other exit
+# is `ERR LintRefusal { code, exit, errors, finding }`, where finding is the first stdout line that begins `error [`,
+# trimmed, code is the bracketed code in it, and errors is the error count of the summary line
+# `lint: <n> spec(s), <e> error(s), <w> warning(s).`. The written spec lints clean apart from its faults, so every
+# error the command counts is a FAULT_OVERLAP.
+#
+# The agreed text's header follows, unchanged.
+#
+# SPEC-ANL-002 (NEW; agreed by the founder 2026-12-20, verbatim "agreed": Q1 to Q8 as recommended, Q2 INVALID_REQUEST) — the lint half of FAULT_OVERLAP. EXT-19, ADR-0023 amendment "Timed faults"; flmnt
+# ruling TF-5 (a), agreed by the flmnt founder 2026-12-19, verbatim "agreed": a timed fault together with any other
+# fault on the same service and operation in one case is refused as FAULT_OVERLAP, at lint and at preflight
+# (SPEC-RT-003 amended is the preflight half). The reason is fault-proxy's heal: it is proxy-wide (enable the proxy,
+# remove every toxic), so a timed heal would silently end a second fault on the same path.
+#
+# The rule (packages/feat-analyze lintFaultOverlap, run by `feat lint` beside lintSpec, lintOptionalFields and
+# lintNestedOpen): in each scenario's given.faults, each fault that carries forMs, and each other fault with the same
+# service and operation, is one finding, an ERROR (feat lint exits 1), reported once per pair at the later fault in
+# written order, naming the earlier. The IR carries no line numbers, so the finding names faults by their position
+# in the given (1-based) and by their text (open question Q4 of drafts/timed-fault/RULINGS.md). Two faults on the
+# same service but different operations are not an overlap, and neither are two untimed faults.
+#
+# Driven through the probe `LintFaults` (packages/feat-analyze/fixtures/probe.mjs): one scenario named "s" whose
+# given.faults is the input's faults; the answer is the count and the first finding.
+
+spec SPEC-ANL-002 "Lint: a timed fault beside another fault on the same operation"
+context Toolchain
+aggregate Analyze
+type infrastructure
+status agreed
+
+construct:
+  handler at packages/feat-analyze/src/index.ts
+  touches packages/feat-analyze/**
+  touches packages/feature/src/commands/lint.ts
+  touches packages/feature/fixtures/lint-probe.mjs
+  touches feat.config.json
+  needs SPEC-CORE-001
+  lintFaultOverlap(spec) returns one Finding { level: "error", message } per overlapping pair:
+  "error [FAULT_OVERLAP]: scenario \"<name>\" › fault <j> (<service> <Operation> <Fault>) shares <service>
+  <Operation> with fault <i> (<service> <Operation> <Fault>); a timed fault heals the whole path when its time is
+  up, so it cannot share one with another fault (ADR-0023)".
+  feat lint prints each finding under its spec and counts it as an error.
+  feat lint refuses a spec with any error finding: it prints the summary line and exits 1, so a FAULT_OVERLAP is a
+  refusal of the command; it writes nothing. feat.config.json gains the command LintFaultLines routed to
+  packages/feature/fixtures/lint-probe.mjs, export lintFaultLines.
+
+enforce:
+  rejects FAULT_OVERLAP when a timed fault shares its service and operation with any other fault of the scenario
+  report each overlapping pair once, at the later fault in written order, naming the earlier
+  stay silent on faults of different operations, or of different services, and on untimed faults
+
+contract:
+  input LintFaultsInput
+  input LintFaultLinesInput
+  response LintResult
+  response LintRun
+  error LintRefusal
+
+scenario "a timed fault after another fault on the same operation is an error naming both":
+  when: LintFaultLines { faults: ["fault store AppendToStream NotLeader once", "fault store AppendToStream Flaky for 1500ms"] }
+  predict rejection FAULT_OVERLAP:
+    response ERR LintRefusal { code: "FAULT_OVERLAP", exit: 1, errors: 1, finding: "error [FAULT_OVERLAP]: scenario \"s\" › fault 2 (store AppendToStream Flaky) shares store AppendToStream with fault 1 (store AppendToStream NotLeader); a timed fault heals the whole path when its time is up, so it cannot share one with another fault (ADR-0023)" }
+    filesystem has []
+
+scenario "a timed fault before another fault on the same operation is reported at the later one":
+  when: LintFaultLines { faults: ["fault graph Connection Partition for 1500ms", "fault graph Connection Timeout until reset"] }
+  predict rejection FAULT_OVERLAP:
+    response ERR LintRefusal { code: "FAULT_OVERLAP", exit: 1, errors: 1, finding: "error [FAULT_OVERLAP]: scenario \"s\" › fault 2 (graph Connection Timeout) shares graph Connection with fault 1 (graph Connection Partition); a timed fault heals the whole path when its time is up, so it cannot share one with another fault (ADR-0023)" }
+    filesystem has []
+
+scenario "two timed faults on the same operation overlap too":
+  when: LintFaultLines { faults: ["fault graph Connection Partition for 500ms", "fault graph Connection Partition for 1500ms"] }
+  predict rejection FAULT_OVERLAP:
+    response ERR LintRefusal { code: "FAULT_OVERLAP", exit: 1, errors: 1, finding: "error [FAULT_OVERLAP]: scenario \"s\" › fault 2 (graph Connection Partition) shares graph Connection with fault 1 (graph Connection Partition); a timed fault heals the whole path when its time is up, so it cannot share one with another fault (ADR-0023)" }
+    filesystem has []
+
+scenario "feat lint counts every overlapping pair as an error, and its refusal names the first":
+  when: LintFaultLines { faults: ["fault graph Connection Partition for 2s", "fault graph Connection Timeout until reset", "fault graph Connection ConnectionReset until reset"] }
+  predict rejection FAULT_OVERLAP:
+    response ERR LintRefusal { code: "FAULT_OVERLAP", exit: 1, errors: 2, finding: "error [FAULT_OVERLAP]: scenario \"s\" › fault 2 (graph Connection Timeout) shares graph Connection with fault 1 (graph Connection Partition); a timed fault heals the whole path when its time is up, so it cannot share one with another fault (ADR-0023)" }
+    filesystem has []
+
+scenario "feat lint passes a spec whose timed fault has its operation to itself":
+  when: LintFaultLines { faults: ["fault graph Connection Partition for 1500ms", "fault store AppendToStream NotLeader once"] }
+  predict success:
+    response OK LintRun { exit: 0, errors: 0 }
+    filesystem has []
+
+scenario "a timed fault on another operation of the same service is not an overlap":
+  when: LintFaults { faults: [ { service: "store", operation: "Connection", fault: "Partition", times: "reset", forMs: 1500 }, { service: "store", operation: "AppendToStream", fault: "NotLeader", times: 1 } ] }
+  predict success:
+    response OK LintResult { count: 0, level: absent, finding: absent }
+    filesystem has []
+
+scenario "a timed fault on another service is not an overlap":
+  when: LintFaults { faults: [ { service: "graph", operation: "Connection", fault: "Partition", times: "reset", forMs: 1500 }, { service: "store", operation: "Connection", fault: "Partition", times: "reset" } ] }
+  predict success:
+    response OK LintResult { count: 0, level: absent, finding: absent }
+    filesystem has []
+
+scenario "untimed faults on one operation stay as they are":
+  when: LintFaults { faults: [ { service: "store", operation: "AppendToStream", fault: "WrongExpectedVersion", times: 1 }, { service: "store", operation: "AppendToStream", fault: "NotLeader", times: 1 } ] }
+  predict success:
+    response OK LintResult { count: 0, level: absent, finding: absent }
+    filesystem has []

@@ -28,6 +28,10 @@
             ],
             "AccessDenied": [
               "reset"
+            ],
+            "Flaky": [
+              "reset",
+              "for"
             ]
           },
           "Connection": {

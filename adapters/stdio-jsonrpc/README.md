@@ -134,7 +134,7 @@ line on stdout is a `PROTOCOL_VIOLATION`.
 | `settle` | `{ service }` | `{ settled: boolean }` | service roles |
 | `read` | `{ service, query }` | `null` or an array of objects | service roles |
 | `deliver` | `{ service, event, payload }` | `{}`, or for the response role an `invoke` result | service roles; the response role with `service: "response"` for a scenario's `deliver … to response` (ADR-0036). A response role's `{ status, body }` answer becomes the case's captured response (ADR-0037). |
-| `fault` | `{ service, kind, times? \| untilReset?, detail? }` | `{}` | service roles |
+| `fault` | `{ service, kind, times? \| untilReset? \| forMs?, detail? }` | `{}` | service roles |
 
 - A `CapturedRecord` is `{ type, key?, payload, timestamp, metadata? }`.
   `timestamp` is a number.
@@ -244,19 +244,20 @@ Both are optional. A host that does not implement one answers `-32601`.
 
 ## Faults
 
-The protocol's `fault` request is `{ service, kind, times? | untilReset?, detail? }`
-(fault shape C). The adapter maps a harness arm onto it:
+The protocol's `fault` request is `{ service, kind, times? | untilReset? | forMs?, detail? }`
+(fault shape C; `forMs` by the ADR-0023 timed-fault amendment). The adapter maps a harness arm onto it:
 
 ```
 fault store Place Reject once                     ->  { "service": "store", "kind": "Place.Reject", "times": 1 }
 fault store Place Reject times 3                  ->  { "service": "store", "kind": "Place.Reject", "times": 3 }
 fault store Place Reject until reset              ->  { "service": "store", "kind": "Place.Reject", "untilReset": true }
+fault store Place Reject for 1500ms               ->  { "service": "store", "kind": "Place.Reject", "forMs": 1500 }
 fault log Append Conflict { stream: "a" } once    ->  { "service": "log", "kind": "Append.Conflict", "times": 1, "detail": { "stream": "a" } }
 ```
 
 `kind` is `"<operation>.<fault>"`. The operation and fault names are your
-vocabulary, declared in `options.faults`. `times` and `untilReset` never travel
-together. The detail is carried as is (`acceptsFaultDetail` is `true`): what it
+vocabulary, declared in `options.faults`. `times`, `untilReset` and `forMs` never
+travel together. The detail is carried as is (`acceptsFaultDetail` is `true`): what it
 means is the host's business, for example applying the fault only to the stream
 the detail names. The harness refuses an arm outside the catalog, or with a
 count the catalog does not declare for that fault, with `FAULT_UNSUPPORTED`
@@ -269,18 +270,19 @@ before the case has any effect:
 `options.faults` has two forms:
 
 ```jsonc
-"faults": { "Place": { "Reject": ["once", "times", "reset"] } }   // fault -> counts
+"faults": { "Place": { "Reject": ["once", "times", "reset", "for"] } }   // fault -> counts
 "faults": { "Place": ["Reject", "Timeout"] }                      // fault names: all counts
 ```
 
-The counts are carried as declared; the array form offers all three.
+The counts are carried as declared; the array form offers `once`, `times` and `reset`, never `for`.
 
 The host arms the fault, applies it to the next `times` calls (or to every call
-until the next `reset` when `untilReset` is set), and clears it on `reset`. The adapter has no `firedFaults`, so the harness does not check that the
+until the next `reset` when `untilReset` is set, or to every call until `forMs` milliseconds of wall time have
+passed since it answered the request, then drops it), and clears it on `reset`. The adapter has no `firedFaults`, so the harness does not check that the
 fault was consumed.
 
 Called directly rather than through the harness, `fault()` sends the arm as is;
-a request carrying both a count and `untilReset` is `INVALID_REQUEST`.
+a request carrying two of a count, `untilReset` and `forMs`, or a `forMs` below 1, is `INVALID_REQUEST`.
 `FAULT_UNSUPPORTED` is the harness's code.
 
 ## Writing a host

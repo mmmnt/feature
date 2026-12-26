@@ -65,7 +65,8 @@
       "properties": {
         "code": {
           "enum": [
-            "FAULT_UNSUPPORTED"
+            "FAULT_UNSUPPORTED",
+            "FAULT_OVERLAP"
           ]
         },
         "service": {

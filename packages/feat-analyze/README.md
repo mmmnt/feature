@@ -140,6 +140,17 @@ or `unevaluatedProperties: false` directly, through a local `$ref`, through an `
 warn [NESTED_SCHEMA_OPEN]: scenario "<name>" › <where> › <key> › …: <Schema> leaves '<key.path>' open, so from feat-runtime 0.10.0 a key the block does not state fails the scenario (ADR-0039) — close it (additionalProperties: false), or check the block states every key
 ```
 
+### `lintFaultOverlap` (ADR-0023, timed faults)
+
+A timed fault (`for <n>ms` / `for <n>s`, IR `forMs`) beside any other fault of the same service and operation in one
+scenario is an error: fault-proxy heals a path as a whole, so the timed heal would end the other fault. One finding per
+pair, at the later fault in written order, naming the earlier by its position in the given. The harness refuses the
+same case at preflight.
+
+```
+error [FAULT_OVERLAP]: scenario "<name>" › fault <j> (<service> <Operation> <Fault>) shares <service> <Operation> with fault <i> (<service> <Operation> <Fault>); a timed fault heals the whole path when its time is up, so it cannot share one with another fault (ADR-0023)
+```
+
 ### `auditSpec` (buildability, ADR-0008)
 
 | Rule | Fails when | Message |

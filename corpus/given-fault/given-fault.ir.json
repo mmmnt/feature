@@ -36,6 +36,10 @@
       "kind": "rejects",
       "rejectionId": "STORE_UNAVAILABLE",
       "text": "the store denies the append"
+    },
+    {
+      "kind": "constraint",
+      "text": "retry the append while the store is unreachable, for up to 5 s"
     }
   ],
   "contract": [
@@ -196,6 +200,56 @@
         "services": {
           "eventStore": {
             "records": []
+          }
+        }
+      }
+    },
+    {
+      "name": "the store is unreachable for a moment and the retry lands",
+      "given": {
+        "faults": [
+          {
+            "service": "eventStore",
+            "operation": "Connection",
+            "fault": "Partition",
+            "times": "reset",
+            "forMs": 1500
+          }
+        ]
+      },
+      "when": {
+        "command": "PlaceOrder",
+        "payload": {
+          "orderId": "o-4",
+          "sku": "sku-9"
+        }
+      },
+      "prediction": {
+        "type": "success",
+        "response": {
+          "status": 202,
+          "schemaName": "OrderAccepted",
+          "valueBlock": {
+            "orderId": {
+              "matcher": "whenRef",
+              "path": "orderId"
+            }
+          }
+        },
+        "services": {
+          "eventStore": {
+            "records": [
+              {
+                "type": "OrderPlaced",
+                "schemaName": "OrderPlacedEvent",
+                "valueBlock": {
+                  "orderId": {
+                    "matcher": "whenRef",
+                    "path": "orderId"
+                  }
+                }
+              }
+            ]
           }
         }
       }
