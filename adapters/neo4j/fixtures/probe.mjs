@@ -520,9 +520,18 @@ async function run(input, mode) {
             const eq = b.indexOf("=");
             detail = eq < 0 ? { property: b } : { property: b.slice(0, eq), value: b.slice(eq + 1) };
           }
-          const times = count === undefined || count === "reset" ? "reset" : count === "once" ? 1 : Number(count.replace("times", ""));
-          await adapter(l).fault({ operation, fault, ...(detail !== undefined ? { detail } : {}), times });
-          trace.push(`fault:${l}:${a}`);
+          // (amendment EXT-19) fault:<ns>:Connection.<Fault>:for<ms> arms a timed fault: until reset plus forMs.
+          const forMs = count !== undefined && /^for[0-9]+$/.test(count) ? Number(count.slice(3)) : undefined;
+          const times = count === undefined || count === "reset" || forMs !== undefined ? "reset" : count === "once" ? 1 : Number(count.replace("times", ""));
+          await adapter(l).fault({ operation, fault, ...(detail !== undefined ? { detail } : {}), times, ...(forMs !== undefined ? { forMs } : {}) });
+          trace.push(`fault:${l}:${a}${forMs !== undefined ? `:for${forMs}` : ""}`);
+          break;
+        }
+        case "healed": {
+          // (amendment EXT-19) Waits, with no bound of its own, until the fault-proxy library reports the fault healed.
+          // A heal that never comes fails the scenario at the test's timeout, never as a pass.
+          while (adapter(l).proxyArmed().length > 0) await new Promise((r) => setTimeout(r, 10));
+          trace.push(`healed:${l}`);
           break;
         }
         case "fired": {
