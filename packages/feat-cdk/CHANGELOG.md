@@ -1,5 +1,12 @@
 # @mmmnt/feat-cdk
 
+## 0.19.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-types@0.19.0
+
 ## 0.18.1
 
 ### Patch Changes

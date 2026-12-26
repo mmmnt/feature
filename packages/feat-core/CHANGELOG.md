@@ -1,5 +1,13 @@
 # @mmmnt/feat-core
 
+## 0.19.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-runtime@0.19.0
+  - @mmmnt/feat-types@0.19.0
+
 ## 0.18.1
 
 ### Patch Changes
