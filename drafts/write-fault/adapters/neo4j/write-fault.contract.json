@@ -1,0 +1,66 @@
+{
+  "$schema": "https://feat.dev/schemas/contract.json",
+  "specId": "SPEC-ADPNEO-006",
+  "schemas": {
+    "ObserveInput": {
+      "type": "object",
+      "required": [
+        "script"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "script": {
+          "type": "string",
+          "minLength": 1
+        },
+        "server": {
+          "enum": [
+            "triggers",
+            "plain"
+          ]
+        },
+        "writeFault": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ObserveResult": {
+      "type": "object",
+      "required": [
+        "trace"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "trace": {
+          "type": "string"
+        },
+        "last": {
+          "type": "string"
+        },
+        "readVia": {
+          "enum": [
+            "KeyedMatch",
+            "NamespaceScan"
+          ]
+        }
+      }
+    },
+    "ObserveError": {
+      "type": "object",
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "FAULT_UNSUPPORTED",
+            "OPTIONS_INVALID"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

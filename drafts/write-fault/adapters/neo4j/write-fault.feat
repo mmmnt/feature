@@ -1,0 +1,126 @@
+feat 1.0
+
+# SPEC-ADPNEO-006 — Neo4j adapter: a write-unavailable fault refuses every write the system makes in the
+# namespace and leaves every read answering. DRAFT for the EXT requested by flmnt (FD-9 (ii), the flmnt founder
+# 2026-12-27, verbatim "(ii) New Feature EXT", flmnt decision cc1c5773-c480-5767-b49b-5bf0ba9ceeed). The open
+# questions it rests on are WF-1 to WF-7 of drafts/write-fault/README.md; every line below follows the
+# recommendation. Integration tier only, like SPEC-ADPNEO-001: this file runs against a container, never natively.
+#
+# Mechanism (WF-1 (a)): a before-commit trigger of APOC Core, installed by the adapter on the database the namespace
+# lives in, that fails any transaction which creates, changes or deletes a node carrying `ns_<ns>`, assigns or removes
+# that label, or creates or deletes a relationship with a namespaced end. Reads take no commit, so they answer. The
+# trigger's condition names the namespace label alone, so another namespace's writes commit (the isolation the
+# unique-constraint fault keeps, founder ruling 2026-11-09, Neo4j both A). A Community server cannot do this any
+# other way: README §Feasibility.
+#
+# Fixture: `ObserveNeo4jWriteFault { script, server?, writeFault? }` runs the SPEC-ADPNEO-001 script language
+# against the probe's containers. `server` picks the container: "triggers" (default) is the pinned Community image
+# with APOC Core and `apoc.trigger.enabled=true`, `apoc.trigger.refresh=100`; "plain" is SPEC-ADPNEO-001's container,
+# with no APOC. `writeFault` (default true) sets `options.writeFault: {}`. New steps:
+#   fault:<ns>:Write.Unavailable[:once|:times2|:for1500|:<property>=<value>]
+#   get:<ns>:<Label>:<key>   the SYSTEM reads that node through its own driver; the trace says how many rows answered
+# A write the server refused is traced `<step>:<ns>!WRITE_REFUSED`. Every other step and the trace are as in
+# SPEC-ADPNEO-001.
+
+spec SPEC-ADPNEO-006 "Neo4j adapter: a write-unavailable fault refuses the namespace's writes and leaves its reads answering"
+context Toolchain
+aggregate Adapters
+type infrastructure
+status draft
+
+construct:
+  handler at adapters/neo4j/src/index.ts
+  touches adapters/neo4j/**
+  needs SPEC-ADPNEO-001
+  With `options.writeFault` (an object; `armTimeoutMs`, default 5000), add `Write: { Unavailable: ["reset"] }` to
+  the catalog beside `UNIQUE_CONSTRAINT_VIOLATION`; without it the catalog has no `Unavailable` entry.
+  At setup with `options.writeFault`, prove the server can install a trigger (APOC Core present, triggers enabled)
+  on the instrument's own connection, writing nothing; otherwise refuse OPTIONS_INVALID naming what is missing.
+  fault(Write.Unavailable) with no detail: install the trigger `feat_<ns>_write` in phase before on the namespace's
+  database, then decide the arm by evidence (owner ruling 15): commit a probe node carrying `ns_<ns>` and the mark
+  `__feat_probe` until the server refuses it, bounded by armTimeoutMs. The trigger exempts the adapter's own fault
+  placeholder (`__feat_fault`), so UNIQUE_CONSTRAINT_VIOLATION can still be armed beside it; it does not exempt the
+  probe. A probe node that committed before the trigger took hold is deleted, and no capture or read reports it.
+  reset(): drop every `feat_<ns>_` trigger first, wait by the same evidence until a probe node commits (and delete
+  it), then reset as SPEC-ADPNEO-001 does.
+
+enforce:
+  rejects FAULT_UNSUPPORTED when Write.Unavailable is armed without options.writeFault, with a count other than until reset, or with a detail
+  rejects OPTIONS_INVALID when options.writeFault is set and the server cannot install a trigger
+  under the fault a write in the namespace is refused by the server and nothing of it is stored
+  under the fault the system's reads in the namespace answer
+  the fault never refuses a write in another namespace
+  the probe node is never reported by a capture or a read
+  firedFaults is not implemented because the server reports no write it refused
+  reset removes the trigger before it deletes the namespace's graph
+
+contract:
+  input ObserveInput
+  response ObserveResult
+  error ObserveError
+
+scenario "the fault refuses the system's write and its read of the same namespace still answers":
+  when: ObserveNeo4jWriteFault { script: "setup:a seed:a:Order:o1 fault:a:Write.Unavailable start:a get:a:Order:o1 create:a:Order:o2 stop:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a seed:a fault:a:Write.Unavailable start:a get:a=1 create:a!WRITE_REFUSED stop:a=0", last: absent, readVia: absent }
+    filesystem has []
+
+scenario outline "every kind of write in the namespace is refused":
+  when: ObserveNeo4jWriteFault { script: <script> }
+  predict success:
+    response OK ObserveResult { trace: <trace>, last: absent, readVia: absent }
+    filesystem has []
+  examples:
+    | script | trace |
+    | "setup:a seed:a:Order:o1 fault:a:Write.Unavailable start:a setprop:a:Order:o1:7 stop:a" | "setup:a seed:a fault:a:Write.Unavailable start:a setprop:a!WRITE_REFUSED stop:a=0" |
+    | "setup:a seed:a:Order:o1 fault:a:Write.Unavailable start:a remove:a:Order:o1 stop:a" | "setup:a seed:a fault:a:Write.Unavailable start:a remove:a!WRITE_REFUSED stop:a=0" |
+    | "setup:a seed:a:Order:o1 seed:a:Customer:c1 fault:a:Write.Unavailable start:a link:a:Order:o1:PLACED_BY:Customer:c1 stop:a" | "setup:a seed:a seed:a fault:a:Write.Unavailable start:a link:a!WRITE_REFUSED stop:a=0" |
+
+scenario "another namespace's write commits while the fault holds":
+  when: ObserveNeo4jWriteFault { script: "setup:a setup:b fault:a:Write.Unavailable start:b create:b:Order:o1 stop:b" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a setup:b fault:a:Write.Unavailable start:b create:b stop:b=1", last: "INSERT:Order:o1", readVia: absent }
+    filesystem has []
+
+scenario "reset removes the trigger, so the same write is then captured":
+  when: ObserveNeo4jWriteFault { script: "setup:a fault:a:Write.Unavailable reset:a start:a create:a:Order:o1 stop:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a fault:a:Write.Unavailable reset:a start:a create:a stop:a=1", last: "INSERT:Order:o1", readVia: absent }
+    filesystem has []
+
+scenario "the arm's probe node is never reported":
+  when: ObserveNeo4jWriteFault { script: "setup:a seed:a:Order:o1 fault:a:Write.Unavailable read:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a seed:a fault:a:Write.Unavailable read:a=1", last: absent, readVia: "NamespaceScan" }
+    filesystem has []
+
+scenario "a unique-constraint fault still arms beside it":
+  when: ObserveNeo4jWriteFault { script: "setup:a fault:a:Write.Unavailable fault:a:Write.UNIQUE_CONSTRAINT_VIOLATION:orderId=o1 start:a create:a:Order:o1 stop:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a fault:a:Write.Unavailable fault:a:Write.UNIQUE_CONSTRAINT_VIOLATION start:a create:a!WRITE_REFUSED stop:a=0", last: absent, readVia: absent }
+    filesystem has []
+
+scenario "the server reports no write it refused, so firedFaults is not offered":
+  when: ObserveNeo4jWriteFault { script: "setup:a fault:a:Write.Unavailable fired:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a fault:a:Write.Unavailable fired:a=unobserved", last: absent, readVia: absent }
+    filesystem has []
+
+scenario outline "a write fault the adapter cannot produce faithfully is refused before it does anything":
+  when: ObserveNeo4jWriteFault { script: <script>, writeFault: <writeFault> }
+  predict rejection FAULT_UNSUPPORTED:
+    response ERR ObserveError { code: "FAULT_UNSUPPORTED", detail: matching <detail> }
+    filesystem has []
+  examples:
+    | script | writeFault | detail |
+    | "setup:a fault:a:Write.Unavailable" | false | "not in the catalog" |
+    | "setup:a fault:a:Write.Unavailable:once" | true | "once" |
+    | "setup:a fault:a:Write.Unavailable:times2" | true | "times" |
+    | "setup:a fault:a:Write.Unavailable:for1500" | true | "for" |
+    | "setup:a fault:a:Write.Unavailable:orderId=o1" | true | "takes no detail" |
+
+scenario "a write fault on a server that cannot install a trigger is a configuration error at setup":
+  when: ObserveNeo4jWriteFault { script: "setup:a", server: "plain" }
+  predict rejection OPTIONS_INVALID:
+    response ERR ObserveError { code: "OPTIONS_INVALID", detail: matching "apoc[.]trigger" }
+    filesystem has []
