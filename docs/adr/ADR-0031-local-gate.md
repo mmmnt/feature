@@ -106,3 +106,8 @@ extending that ruling to Feature. flmnt did the same in mmmnt/flmnt #579: its pr
 
 Rejected: **keep the hook as a reminder that prints instead of refusing.** A check that never blocks is noise,
 and it would still be a local copy of what CI decides.
+
+Follow-up (2026-12-27): the integration tier now runs in CI, in the `integration` job of `ci.yml`
+(`feat generate -c feat.integration.config.json`, then `feat run --config feat.integration.config.json`, on the
+ubuntu runner's Docker). The "one remaining local duty" above is gone: nothing needs a local run before a push.
+Because `ci-local.sh` runs what `ci.yml` declares, it now runs that tier too.

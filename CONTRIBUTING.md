@@ -49,8 +49,9 @@ git config core.hooksPath .githooks   # once per clone: the commit-msg hook
 scripts/ci-local.sh                   # on demand: the ubuntu jobs of ci.yml, in containers, on HEAD
 ```
 
-The one thing CI does not run is the integration tier (`feat.integration.config.json`). A change
-to an adapter's integration behaviour needs a local run of that tier before you push:
+CI also runs the integration tier (`feat.integration.config.json`: the adapter suites against real
+containers) in its `integration` job, so nothing is left to run locally before a push. To
+reproduce that tier on your machine:
 
 ```bash
 node packages/feature/bin/run.js generate -c feat.integration.config.json

@@ -37,9 +37,9 @@ not here.
 - A push needs no local gate run: CI is the gate (founder ruling, flmnt 64bb4225, "we don't need
   what's running in CI to work locally"). `scripts/ci-local.sh` is an on-demand tool for reproducing
   CI's ubuntu jobs. There is no pre-push hook; `git config core.hooksPath .githooks` enables commit-msg.
-- The one remaining local duty: the integration tier (`feat.integration.config.json`) has no CI job.
-  A change to an adapter's integration behaviour needs a local run of that tier before pushing:
+- The integration tier (`feat.integration.config.json`) runs in CI's `integration` job, so no local
+  duty remains. To reproduce it locally (needs Docker):
   `node packages/feature/bin/run.js generate -c feat.integration.config.json`, then
-  `node packages/feature/bin/run.js run --config feat.integration.config.json` (needs Docker).
+  `node packages/feature/bin/run.js run --config feat.integration.config.json`.
 - Commit titles are conventional commits; they drive the release. Never push release tags by hand.
 - Secrets live in `.env.local` (gitignored). Never commit `.env.*` files.
