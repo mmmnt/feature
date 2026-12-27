@@ -2,6 +2,8 @@
 
 Status: Accepted (founder rulings 2026-11-17: "Overhaul Feature's gate now", and the five measures below adopted
 as proposed; they mirror flmnt's gate rulings b4e3656a and b24b9525).
+Amended 2026-12-27: decision 1 is withdrawn; a push needs no pass record and there is no pre-push hook (see
+"Amendment" below).
 
 ## Context
 
@@ -83,3 +85,24 @@ Measured on 2026-11-16 (flmnt exploration 7858a34f):
 - A push needs a pass record first; pushing straight after a commit refuses and says what to run.
 - `scripts/ci-local.sh` is the command to run before every push; `--changed` is the loop while working.
 - The runner hash, which stales every pass record, covers `gate-lock.sh` and `ci-local-watchdog.sh` too.
+
+## Amendment (founder ruling 2026-12-27, flmnt decision 64bb4225, extending flmnt decision 6a478fea to Feature)
+
+The founder ruled, verbatim, "we don't need what's running in CI to work locally", and then "agreed on all" to
+extending that ruling to Feature. flmnt did the same in mmmnt/flmnt #579: its pre-push runs only what CI cannot run.
+
+- **Decision 1 is withdrawn.** `.githooks/pre-push` is removed. It ran nothing CI does not run; it only refused a
+  push without a pass record. A push needs no pass record and no local gate run; CI, which runs every job on
+  every pull request and in the merge queue, is the gate. The rejected alternative "Leave the full gate to CI
+  (push first)" is now the rule: main still receives nothing unverified, since it lands only through CI.
+- **`scripts/ci-local.sh` stays, on demand.** Decisions 2-5 (the host lock, serial jobs, turbo's cache, the
+  scoped check) still describe it. It still writes its pass record, because `--skip-passed` and `--rebased` read
+  it; no hook does.
+- **The one remaining local duty.** The integration tier (`feat.integration.config.json`) has no CI job, and
+  `ci-local.sh` runs only what `ci.yml` declares. A change to an adapter's integration behaviour needs a local run
+  of that tier (`feat generate -c feat.integration.config.json`, then `feat run --config
+  feat.integration.config.json`).
+- **The commit-msg hook stays.** It checks the conventional title locally, before the commit exists.
+
+Rejected: **keep the hook as a reminder that prints instead of refusing.** A check that never blocks is noise,
+and it would still be a local copy of what CI decides.

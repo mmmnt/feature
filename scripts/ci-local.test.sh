@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests of ci-local's pass record (--record-path, --skip-passed) and of .githooks/pre-push using it. Each case
+# Tests of ci-local's pass record (--record-path, --skip-passed; --rebased reads it too). Each case
 # runs in a scratch clone holding a copy of the runner, with a `docker` stub on the PATH that fails: a case that
 # would run the jobs stops at "the Docker daemon is not reachable" (exit 2), so a skip shows as exit 0 and no
 # job ever starts. Run by CI's check job; `bash scripts/ci-local.test.sh` runs it locally.
@@ -19,13 +19,12 @@ CASES=0
 ok() { CASES=$((CASES + 1)); echo "ok   $1"; }
 bad() { CASES=$((CASES + 1)); FAILS=$((FAILS + 1)); echo "FAIL $1"; echo "$2" | sed 's/^/     /'; }
 
-# A fresh clone with the runner and the hook committed, as the repository has them.
+# A fresh clone with the runner committed, as the repository has it.
 fresh() {
   R="$WORK/repo-$CASES"
   rm -rf "$R"
-  mkdir -p "$R/scripts" "$R/.githooks"
+  mkdir -p "$R/scripts"
   cp "$SRC/scripts/ci-local.sh" "$SRC/scripts/ci-local-plan.mjs" "$SRC/scripts/ci-local.images.json" "$SRC/scripts/docker-sweep.sh" "$SRC/scripts/gate-lock.sh" "$SRC/scripts/ci-local-watchdog.sh" "$R/scripts/"
-  cp "$SRC/.githooks/pre-push" "$R/.githooks/"
   git -C "$R" init -q
   git -C "$R" -c user.name=t -c user.email=t@example.invalid add -A
   git -C "$R" -c user.name=t -c user.email=t@example.invalid commit -q -m one
@@ -78,21 +77,6 @@ for f in "--job check" "--node 24" "--all"; do
   run "--skip-passed is refused with $f" 2 "--skip-passed applies to the default selection only" \
     bash "$R/scripts/ci-local.sh" --skip-passed $f
 done
-
-fresh
-SHA=$(git -C "$R" rev-parse HEAD)
-ZERO=0000000000000000000000000000000000000000
-LINE="refs/tags/v1 $SHA refs/tags/v1 $ZERO"
-hook() { (cd "$R" && printf '%s\n' "$1" | bash .githooks/pre-push origin git@example.invalid:x.git); }
-run "pre-push refuses a commit with no pass record, and runs nothing" 1 "has no full-gate pass record" hook "$LINE"
-if (cd "$R" && printf '%s\n' "$LINE" | bash .githooks/pre-push origin x 2>&1) | grep -q "Docker daemon"; then
-  bad "pre-push never starts the gate" "it reached the Docker check"
-else ok "pre-push never starts the gate"; fi
-plant "$(bash "$R/scripts/ci-local.sh" --record-path)"
-run "pre-push lets a commit that passed through" 0 "passed the gate" hook "$LINE"
-git -C "$R" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m two
-TWO=$(git -C "$R" rev-parse HEAD)
-run "pre-push refuses when any pushed commit lacks a record" 1 "$TWO has no full-gate pass record" hook "refs/heads/main $TWO refs/heads/main $ZERO"
 
 # scripts/docker-sweep.sh against a recording `docker` stub: listings come from files, every call is logged.
 SW="$WORK/sweep"

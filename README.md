@@ -255,7 +255,9 @@ node packages/feature/bin/run.js verify && node packages/feature/bin/run.js run
 
 ### The local gate
 
-Run [`scripts/ci-local.sh`](scripts/ci-local.sh) before every push. It runs the ubuntu jobs of
+CI is the gate: a push needs no local run (founder ruling, flmnt decision 64bb4225; see the
+[ADR-0031 amendment](docs/adr/ADR-0031-local-gate.md)). [`scripts/ci-local.sh`](scripts/ci-local.sh)
+is an on-demand tool that reproduces CI locally. It runs the ubuntu jobs of
 `.github/workflows/ci.yml` (Typecheck & corpus, Workspace tests, Spec chain), read from `ci.yml`
 itself, in a container from a pinned `node:<major>-bookworm` image (`scripts/ci-local.images.json`)
 on a fresh `git archive` of the commit. It needs Docker and an installed workspace. See
@@ -271,13 +273,18 @@ scripts/ci-local.sh --job spec    # a subset; --ref <commit> checks another comm
 scripts/ci-local.sh --list        # what would run
 ```
 
-[`.githooks/pre-push`](.githooks/pre-push) runs nothing: it refuses a push unless every pushed
-commit has a full-gate pass record (`scripts/ci-local.sh --record-path` prints where it is).
-Enable it once per clone:
+A full-gate pass leaves a record (`scripts/ci-local.sh --record-path` prints where it is) that
+`--skip-passed` and `--rebased` read; no hook reads it, and a push does not need it. The only hook
+is commit-msg; enable it once per clone:
 
 ```sh
 git config core.hooksPath .githooks
 ```
+
+The integration tier (`feat.integration.config.json`) has no CI job and `ci-local.sh` does not run
+it. A change to an adapter's integration behaviour needs a local run of that tier before pushing:
+`node packages/feature/bin/run.js generate -c feat.integration.config.json`, then
+`node packages/feature/bin/run.js run --config feat.integration.config.json`.
 
 One gate runs at a time on a machine (the host-wide `~/.flmnt/gate.lock`, `scripts/gate-lock.sh`).
 A run stops after 30 minutes (`CI_LOCAL_MAX_SECONDS`) and refuses to start with under 20 GB free in
@@ -292,7 +299,8 @@ CI.
 - A change to the language closes four layers in one change: the grammar reference, a corpus
   exemplar, the parser and IR, and the whole corpus re-validated.
 - A design change comes with an ADR in [`docs/adr/`](docs/adr/README.md).
-- Run `scripts/ci-local.sh` before you push.
+- CI is the gate; run the integration tier locally when you change an adapter's integration
+  behaviour (it has no CI job).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -34,7 +34,12 @@ not here.
 - A language change is incomplete until all four layers close in the same change: the grammar
   reference, a corpus exemplar (`corpus/`), the parser and IR, and the full corpus re-validated.
 - A design change needs an ADR in `docs/adr/` and an entry in `docs/adr/README.md`.
-- Before any push run `scripts/ci-local.sh` (the full gate), then push. `.githooks/pre-push` only
-  checks the pass record; it runs nothing. Enable it with `git config core.hooksPath .githooks`.
+- A push needs no local gate run: CI is the gate (founder ruling, flmnt 64bb4225, "we don't need
+  what's running in CI to work locally"). `scripts/ci-local.sh` is an on-demand tool for reproducing
+  CI's ubuntu jobs. There is no pre-push hook; `git config core.hooksPath .githooks` enables commit-msg.
+- The one remaining local duty: the integration tier (`feat.integration.config.json`) has no CI job.
+  A change to an adapter's integration behaviour needs a local run of that tier before pushing:
+  `node packages/feature/bin/run.js generate -c feat.integration.config.json`, then
+  `node packages/feature/bin/run.js run --config feat.integration.config.json` (needs Docker).
 - Commit titles are conventional commits; they drive the release. Never push release tags by hand.
 - Secrets live in `.env.local` (gitignored). Never commit `.env.*` files.
