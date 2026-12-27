@@ -203,7 +203,11 @@ function proxyEnvironment() {
       s.on("error", reject);
       s.on("close", () => { if (!buf.includes("\n")) reject(new Error("closed before the agent answered")); });
     }));
-    return { tox, peer, api, controlPort };
+    // The proxy reaches the database at its container address on the bridge network, never through a published port:
+    // those are bound to the host's loopback, and host.docker.internal resolves only on Docker Desktop (a Linux
+    // runner's Docker has no such name, and the host's 127.0.0.1 is not the container's).
+    const upstream = `${(await dockerAsync(["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", db.name])).trim()}:7687`;
+    return { tox, peer, api, controlPort, upstream };
   })();
   return proxyPromise;
 }
@@ -317,7 +321,7 @@ async function run(input, mode) {
       ...connection,
       keys: KEYS,
       ...(input.settleTimeoutMs !== undefined ? { settleTimeoutMs: input.settleTimeoutMs } : {}),
-      ...(env !== undefined ? { proxy: { api: env.api, upstream: `host.docker.internal:${db.port}` } } : {}),
+      ...(env !== undefined ? { proxy: { api: env.api, upstream: env.upstream } } : {}),
       ...(transform?.option !== undefined ? { seedTransform: transform.option } : {}),
     };
     return createAdapter({ key: "neo4j", namespace: nsOf(l), options });

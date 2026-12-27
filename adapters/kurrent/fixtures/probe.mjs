@@ -240,7 +240,11 @@ function proxyEnvironment() {
       s.on("error", reject);
       s.on("close", () => { if (!buf.includes("\n")) reject(new Error("closed before the agent answered")); });
     }));
-    return { tox, peer, api, controlPort };
+    // The proxy reaches the database at its container address on the bridge network, never through a published port:
+    // those are bound to the host's loopback, and host.docker.internal resolves only on Docker Desktop (a Linux
+    // runner's Docker has no such name, and the host's 127.0.0.1 is not the container's).
+    const upstream = `${(await dockerAsync(["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", kdb.name])).trim()}:2113`;
+    return { tox, peer, api, controlPort, upstream };
   })();
   return proxyPromise;
 }
@@ -360,7 +364,7 @@ async function run(input, mode) {
         ? {
             proxy: {
               api: env.api,
-              upstream: `host.docker.internal:${kdb.port}`,
+              upstream: env.upstream,
               ...(mode === "broker-loss" ? { container: kdb.name } : {}),
             },
           }
