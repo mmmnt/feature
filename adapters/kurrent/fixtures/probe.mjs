@@ -226,10 +226,19 @@ function proxyEnvironment() {
       const r = await fetch(`${api}/version`);
       if (!r.ok) throw new Error(String(r.status));
     });
+    // Ready means the agent ANSWERED: Docker's port proxy accepts a connection to a published port before anything
+    // listens inside, and closes it once the inner dial fails, so a bare connect proves nothing and a first request
+    // sent too early is lost. The probe request names a closed port, so the agent answers with a client error.
     await until("the peer agent", () => new Promise((resolve, reject) => {
       const s = net.connect(controlPort, "127.0.0.1");
-      s.on("connect", () => { s.destroy(); resolve(); });
+      let buf = "";
+      s.on("connect", () => s.write(JSON.stringify({ cs: "kurrentdb://127.0.0.1:1?tls=false&defaultDeadline=2000", stream: "ready", type: "Ready", state: "any" }) + "\n"));
+      s.on("data", (d) => {
+        buf += d;
+        if (buf.includes("\n")) { s.destroy(); resolve(); }
+      });
       s.on("error", reject);
+      s.on("close", () => { if (!buf.includes("\n")) reject(new Error("closed before the agent answered")); });
     }));
     return { tox, peer, api, controlPort };
   })();
