@@ -16,7 +16,7 @@
   "dependencies": {
     "@mmmnt/feat-adapter-stdio-jsonrpc": "workspace:^",
     "@mmmnt/feat-types": "workspace:^",
-    "redis": "6.3.1"
+    "redis": "6.4.0"
   },
   "devDependencies": {
     "@mmmnt/feat-adapter-kit": "workspace:^",
