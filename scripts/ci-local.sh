@@ -28,7 +28,7 @@
 #   --record-path  print where this commit's pass record lives and exit
 #   --changed      the inner loop: check only the packages changed since origin/main and their dependents, at every
 #                  tier the gate runs for them (scripts/ci-local-scope.mjs); a shared root widens to the full gate, a
-#                  change that maps to nothing is refused. Leaves no pass record: a push needs the full gate.
+#                  change that maps to nothing is refused. Leaves no pass record.
 #   --since <ref>  as --changed, against <ref> instead of origin/main
 #   --rebased      after rebasing a commit that passed the full gate: check what differs between that commit
 #                  (ORIG_HEAD) and this one; a pass records this commit as passed (rebased from ORIG_HEAD)
@@ -38,8 +38,9 @@
 # clone's git directory, feat-ci-local/passed/<commit>-<runner>, where <runner> hashes this script, the plan
 # script, the image pins, docker-sweep.sh, gate-lock.sh and ci-local-watchdog.sh as they are on disk: a runner
 # change makes every record stale. A run is a function of the commit and the runner (it checks a `git archive`
-# of the commit, never the working tree), so with --skip-passed a commit that passed is not run again.
-# .githooks/pre-push runs nothing: it only looks for the record (--record-path).
+# of the commit, never the working tree), so with --skip-passed a commit that passed is not run again, and --rebased
+# needs ORIG_HEAD's record. The gate is an on-demand tool: no hook reads the record and a push needs none (founder
+# ruling, flmnt decision 64bb4225: "we don't need what's running in CI to work locally"; ADR-0031 amendment).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -68,7 +69,7 @@ while [ $# -gt 0 ]; do
     --changed) SCOPE_BASE=origin/main; shift ;;
     --since) SCOPE_BASE=${2:?--since needs a ref}; shift 2 ;;
     --rebased) SCOPE_BASE=ORIG_HEAD; REBASED=1; shift ;;
-    -h|--help) sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "ci-local: unknown option $1" >&2; exit 2 ;;
   esac
 done

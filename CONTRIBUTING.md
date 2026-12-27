@@ -40,17 +40,22 @@ Feature is built spec-driven on itself.
 
 ## The local gate
 
-Run the full gate before every push:
+CI is the gate. A push needs no local gate run, and there is no pre-push hook (founder ruling,
+flmnt decision 64bb4225: "we don't need what's running in CI to work locally"; see the amendment
+to [ADR-0031](docs/adr/ADR-0031-local-gate.md)).
 
 ```bash
-git config core.hooksPath .githooks   # once per clone: pre-push and commit-msg
-scripts/ci-local.sh                   # the ubuntu jobs of ci.yml, in containers, on HEAD
-git push
+git config core.hooksPath .githooks   # once per clone: the commit-msg hook
+scripts/ci-local.sh                   # on demand: the ubuntu jobs of ci.yml, in containers, on HEAD
 ```
 
-A passing run leaves a pass record for the commit. The `pre-push` hook only checks that the record
-exists; it runs nothing. CI also checks the Node versions and the Windows job that the local gate
-leaves out.
+The one thing CI does not run is the integration tier (`feat.integration.config.json`). A change
+to an adapter's integration behaviour needs a local run of that tier before you push:
+
+```bash
+node packages/feature/bin/run.js generate -c feat.integration.config.json
+node packages/feature/bin/run.js run --config feat.integration.config.json   # needs Docker
+```
 
 ## Commits and releases
 
