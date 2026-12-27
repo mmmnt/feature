@@ -16,11 +16,16 @@
         "server": {
           "enum": [
             "triggers",
+            "slowRefresh",
             "plain"
           ]
         },
         "writeFault": {
           "type": "boolean"
+        },
+        "armTimeoutMs": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
@@ -54,7 +59,8 @@
         "code": {
           "enum": [
             "FAULT_UNSUPPORTED",
-            "OPTIONS_INVALID"
+            "OPTIONS_INVALID",
+            "FAULT_ARM_TIMEOUT"
           ]
         },
         "detail": {

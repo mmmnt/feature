@@ -1,6 +1,6 @@
 # ADR-0023 amendment draft: a write-unavailable graph fault (DRAFT)
 
-Status: draft. Appended to `docs/adr/ADR-0023-adapter-interface-v2.md` as "Amendment: a write-unavailable graph
+Status: agreed by the founder 2026-12-27 ("agreed on all", flmnt 64bb4225; WF-8, WF-9, flmnt 9362aa9e). Appended to `docs/adr/ADR-0023-adapter-interface-v2.md` as "Amendment: a write-unavailable graph
 fault" only when the founder agrees the drafts in `drafts/write-fault/` (WF-1 to WF-7 of the README).
 
 ## The amendment item
