@@ -1,5 +1,12 @@
 # @mmmnt/feat-adapter-fs
 
+## 0.20.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-types@0.20.0
+
 ## 0.19.0
 
 ### Patch Changes

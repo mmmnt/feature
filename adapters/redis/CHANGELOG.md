@@ -1,5 +1,13 @@
 # @mmmnt/feat-adapter-redis
 
+## 0.20.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-adapter-stdio-jsonrpc@0.20.0
+  - @mmmnt/feat-types@0.20.0
+
 ## 0.19.0
 
 ### Patch Changes

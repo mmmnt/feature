@@ -1,5 +1,22 @@
 # @mmmnt/feature
 
+## 0.20.0
+
+### Minor Changes
+
+- feat(neo4j): EXT-20 — a write-unavailable graph fault, Write Unavailable until reset, by an APOC Core before-commit trigger scoped to the namespace (SPEC-ADPNEO-006) ([#44](https://github.com/mmmnt/feature/issues/44))
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-analyze@0.20.0
+  - @mmmnt/feat-core@0.20.0
+  - @mmmnt/feat-derive@0.20.0
+  - @mmmnt/feat-emit-ts@0.20.0
+  - @mmmnt/feat-runner@0.20.0
+  - @mmmnt/feat-runtime@0.20.0
+  - @mmmnt/feat-types@0.20.0
+
 ## 0.19.0
 
 ### Minor Changes
