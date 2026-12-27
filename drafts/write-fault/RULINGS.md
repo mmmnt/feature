@@ -1,4 +1,4 @@
-# A write-unavailable graph fault: feature request and rulings workshop (draft)
+# EXT-20, a write-unavailable graph fault: feature request and rulings workshop
 
 Requested by flmnt for its rank 217 (the failed fold). Its FLMNT-SPEC-SRV-006 facts scenario
 (`subgraph_silent_graph_facts.feat`: the read answers, then a fact's fold fails) needs a graph fault that refuses
@@ -8,7 +8,12 @@ rejected reusing `Write UNIQUE_CONSTRAINT_VIOLATION` and rejected a named gap. S
 2026-12-27: WF-1 to WF-7 as recommended, verbatim "agreed on all" (flmnt decision 64bb4225-75ef-5a43-819b-9033506bce76),
 and WF-8 and WF-9 below as recommended (flmnt decision 9362aa9e-7780-5aef-9e73-3f6c3382c5a7). EXT-20.
 
-Drafts in this folder:
+The drafts are home (the table names where they were staged): SPEC-ADPNEO-006 at `adapters/neo4j/write-fault.feat` with its contract, the
+ADR-0023 amendment in `docs/adr/ADR-0023-adapter-interface-v2.md`, the SPEC-ADPNEO-001 lines in `adapters/neo4j/observe.feat`, and the
+route `ObserveNeo4jWriteFault` in `feat.config.json` (its module is `adapters/neo4j/fixtures/write-fault-probe.mjs`, so only this spec's
+suite starts the trigger containers). This file stays because the spec's header cites it.
+
+Drafts that were in this folder:
 
 | File | What it is |
 |---|---|

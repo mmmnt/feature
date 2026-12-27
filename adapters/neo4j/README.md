@@ -285,8 +285,52 @@ constraint and the placeholder.
 
 Not offered: deadlock and lock-timeout faults (the default lock timeout is
 unbounded and would hang), a read-only mode (database access control is not
-assumed in Community), `BrokerLoss`, and `once` or `times` counts for every
-fault.
+assumed in Community; the namespace-scoped `Write.Unavailable` below needs a
+server with APOC Core and triggers enabled), `BrokerLoss`, and `once` or
+`times` counts for every fault.
+
+### The write-unavailable fault (SPEC-ADPNEO-006)
+
+Set `options.writeFault` (an object; `armTimeoutMs`, default 5000) and the
+catalog gains `Write.Unavailable`, `until reset` only and with no detail:
+
+```
+given:
+  fault graph Write Unavailable until reset
+```
+
+Armed, every transaction that creates, changes or deletes a node carrying
+`ns_<ns>`, assigns or removes that label, or creates or deletes a relationship
+with a namespaced end is refused by the server at commit, and nothing of it is
+stored. Reads take no commit, so they answer, and another namespace's writes
+commit. The system sees `Neo.ClientError.Transaction.TransactionHookFailed`, a
+client error; no error class is promised.
+
+The mechanism is an APOC Core before-commit trigger, `feat_<ns>_write`, that the
+adapter installs on the system database for the namespace's database. The server
+must run APOC Core with triggers enabled and a short refresh; with the official
+image, APOC Core ships in the image and needs no download:
+
+```
+NEO4J_PLUGINS='["apoc"]'
+NEO4J_apoc_trigger_enabled=true
+NEO4J_apoc_trigger_refresh=100
+```
+
+- Setup proves the capability on the instrument's own connection
+  (`apoc.trigger.show`, which writes nothing) and refuses `OPTIONS_INVALID`,
+  naming `apoc.trigger`, when APOC Core is absent or triggers are disabled.
+- An install takes hold on the server's next trigger refresh, so the arm is
+  decided by evidence: the adapter commits a probe node (`ns_<ns>`,
+  `__feat_probe`, never reported) until the server refuses it. None refused
+  within `armTimeoutMs`: the trigger is dropped and the arm is refused
+  `FAULT_ARM_TIMEOUT`.
+- `reset()` drops the trigger first, waits the same way until a probe commits
+  (at most `armTimeoutMs`, else `FAULT_ARM_TIMEOUT` naming reset), then deletes
+  the namespace's graph.
+- The trigger exempts the unique-constraint fault's placeholder, so both faults
+  arm together. A write that the constraint refuses fails at its statement with
+  the constraint error, before the commit hook.
 
 ### Transport faults
 
