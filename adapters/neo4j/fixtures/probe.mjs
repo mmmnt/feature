@@ -1,4 +1,5 @@
-// The probe behind `ObserveNeo4j`, `ObserveNeo4jTransport` and `ObserveNeo4jCredentials` (SPEC-ADPNEO-001, -002, -003).
+// The probe behind `ObserveNeo4j`, `ObserveNeo4jTransport` and `ObserveNeo4jCredentials` (SPEC-ADPNEO-001, -002, -003), and the
+// script runner and servers write-fault-probe.mjs drives for `ObserveNeo4jWriteFault` (SPEC-ADPNEO-006).
 // Part of the build, inside touches, not shipped.
 //
 // It starts, once per process, the throwaway containers the scenarios need and removes them on exit:
@@ -114,11 +115,26 @@ async function until(what, fn, ms = 120_000) {
   throw new Error(`${what} did not come up: ${last instanceof Error ? last.message : last}`);
 }
 
-let dbPromise;
+// SPEC-ADPNEO-006: the servers by kind. "plain" is SPEC-ADPNEO-001's; "triggers" and "slowRefresh" run the APOC Core
+// the image ships (/var/lib/neo4j/labs, installed by NEO4J_PLUGINS with no download) with triggers enabled, the
+// first with a 100 ms trigger refresh and the second with a day's, so an installed trigger never takes hold.
+const SERVER_ENV = {
+  plain: [],
+  triggers: ["-e", 'NEO4J_PLUGINS=["apoc"]', "-e", "NEO4J_apoc_trigger_enabled=true", "-e", "NEO4J_apoc_trigger_refresh=100"],
+  slowRefresh: ["-e", 'NEO4J_PLUGINS=["apoc"]', "-e", "NEO4J_apoc_trigger_enabled=true", "-e", "NEO4J_apoc_trigger_refresh=86400000"],
+};
+const servers = new Map();
 function neo4jServer() {
-  dbPromise ??= (async () => {
+  return neo4jServerOf("plain");
+}
+export function neo4jServerOf(kind) {
+  if (!servers.has(kind)) servers.set(kind, startServer(kind));
+  return servers.get(kind);
+}
+function startServer(kind) {
+  return (async () => {
     const id = randomBytes(4).toString("hex");
-    const name = `feat-neo4j-test-db-${id}`;
+    const name = kind === "plain" ? `feat-neo4j-test-db-${id}` : `feat-neo4j-test-${kind.toLowerCase()}-${id}`;
     const password = randomBytes(18).toString("hex");
     const port = await freePort();
     await start(
@@ -132,6 +148,7 @@ function neo4jServer() {
         "-e", "NEO4J_server_memory_heap_initial__size=256m",
         "-e", "NEO4J_server_memory_heap_max__size=512m",
         "-e", "NEO4J_server_memory_pagecache_size=128m",
+        ...SERVER_ENV[kind],
         NEO4J_IMAGE,
       ],
       { NEO4J_AUTH: `${USER}/${password}` },
@@ -140,6 +157,7 @@ function neo4jServer() {
       const d = neo4j.driver(`bolt://127.0.0.1:${port}`, neo4j.auth.basic(USER, password));
       try {
         await d.verifyConnectivity();
+        if (kind !== "plain") return;
         // SPEC-ADPNEO-003's spaced user; Community has no roles, so a native user may write.
         const session = d.session({ database: "system" });
         try {
@@ -153,7 +171,6 @@ function neo4jServer() {
     });
     return { id, name, port, password };
   })();
-  return dbPromise;
 }
 
 // The peer's client install is made when the probe loads, not inside the first case, so a cold install (npm in a
@@ -244,8 +261,12 @@ const quote = (name) => "`" + name.replace(/`/g, "``") + "`";
 // "Connection acquisition timed out", an error the driver gives the code "N/A".
 const isTransport = (e) => TRANSPORT_CODES.has(e.code) || (e.code === "N/A" && /timed out/i.test(String(e.message)));
 
+// SPEC-ADPNEO-006: a commit an APOC trigger refused.
+const isRefused = (e) => e && e.code === "Neo.ClientError.Transaction.TransactionHookFailed";
+
 function outcomeOf(e) {
   if (e && e.code === "Neo.ClientError.Schema.ConstraintValidationFailed") return "CONSTRAINT_VIOLATION";
+  if (isRefused(e)) return "WRITE_REFUSED";
   if (e && isTransport(e)) return "TRANSPORT_FAILURE";
   throw e;
 }
@@ -291,9 +312,9 @@ function credentialOptions(input, db, dir, direct) {
   }
 }
 
-async function run(input, mode) {
-  const db = await neo4jServer();
-  const env = mode === "observe" || mode === "credentials" || mode === "seeds" || mode === "seedtransform" ? undefined : await proxyEnvironment();
+async function run(input, mode, over = {}) {
+  const db = await (over.server ?? neo4jServer());
+  const env = mode === "writefault" || mode === "observe" || mode === "credentials" || mode === "seeds" || mode === "seedtransform" ? undefined : await proxyEnvironment();
   // SPEC-ADPNEO-005: the fake transform host in mode input.host, its requests counted in a log of this run.
   const transform = mode === "seedtransform" ? seedTransformOption(input.host, ["orderId", "customerId"]) : undefined;
   const credentialDir = mode === "credentials" ? mkdtempSync(path.join(os.tmpdir(), "feat-neo4j-cred-")) : undefined;
@@ -323,6 +344,7 @@ async function run(input, mode) {
       ...(input.settleTimeoutMs !== undefined ? { settleTimeoutMs: input.settleTimeoutMs } : {}),
       ...(env !== undefined ? { proxy: { api: env.api, upstream: env.upstream } } : {}),
       ...(transform?.option !== undefined ? { seedTransform: transform.option } : {}),
+      ...(over.options ?? {}),
     };
     return createAdapter({ key: "neo4j", namespace: nsOf(l), options });
   };
@@ -339,6 +361,16 @@ async function run(input, mode) {
   let system;
   const sys = () => (system ??= neo4j.driver(direct, neo4j.auth.basic(USER, db.password)));
   const open = new Map();
+  // SPEC-ADPNEO-006: a step whose write the server refused by a trigger is traced `<step>:<ns>!WRITE_REFUSED`.
+  const refusable = async (kind, l, cypher, params) => {
+    try {
+      await write(cypher, params);
+      trace.push(`${kind}:${l}`);
+    } catch (err) {
+      if (!isRefused(err)) throw err;
+      trace.push(`${kind}:${l}!WRITE_REFUSED`);
+    }
+  };
   const write = async (cypher, params) => {
     const session = sys().session();
     try {
@@ -438,20 +470,48 @@ async function run(input, mode) {
           break;
         }
         case "setprop":
-          await write(`MATCH (n:${quote(a)}:${quote(`ns_${ns}`)} {${quote(KEYS[a])}: $key}) SET n.v = $val`, { key: b, val: c });
-          trace.push(`setprop:${l}`);
+          await refusable(kind, l, `MATCH (n:${quote(a)}:${quote(`ns_${ns}`)} {${quote(KEYS[a])}: $key}) SET n.v = $val`, { key: b, val: c });
           break;
         case "remove":
-          await write(`MATCH (n:${quote(a)}:${quote(`ns_${ns}`)} {${quote(KEYS[a])}: $key}) DETACH DELETE n`, { key: b });
-          trace.push(`remove:${l}`);
+          await refusable(kind, l, `MATCH (n:${quote(a)}:${quote(`ns_${ns}`)} {${quote(KEYS[a])}: $key}) DETACH DELETE n`, { key: b });
           break;
         case "link":
-          await write(
+          await refusable(
+            kind,
+            l,
             `MATCH (x:${quote(a)}:${quote(`ns_${ns}`)} {${quote(KEYS[a])}: $k1}), (y:${quote(d)}:${quote(`ns_${ns}`)} {${quote(KEYS[d])}: $k2}) CREATE (x)-[:${quote(c)}]->(y)`,
             { k1: b, k2: e },
           );
-          trace.push(`link:${l}`);
           break;
+        // SPEC-ADPNEO-006: the SYSTEM reads a node through its own driver; the trace says how many rows answered.
+        case "get": {
+          const session = sys().session({ defaultAccessMode: neo4j.session.READ });
+          try {
+            const r = await session.run(`MATCH (n:${quote(a)}:${quote(`ns_${ns}`)} {${quote(KEYS[a])}: $key}) RETURN n`, { key: b });
+            trace.push(`get:${l}=${r.records.length}`);
+          } finally {
+            await session.close();
+          }
+          break;
+        }
+        // SPEC-ADPNEO-006: how many of the namespace's fault triggers the server lists for the database.
+        case "triggers": {
+          const home = sys().session();
+          let database;
+          try {
+            database = (await home.run("CALL db.info() YIELD name RETURN name")).records[0].get("name");
+          } finally {
+            await home.close();
+          }
+          const session = sys().session({ database: "system" });
+          try {
+            const r = await session.run("CALL apoc.trigger.show($db) YIELD name RETURN name", { db: database });
+            trace.push(`triggers:${l}=${r.records.filter((x) => String(x.get("name")).startsWith(`feat_${ns}_`)).length}`);
+          } finally {
+            await session.close();
+          }
+          break;
+        }
         case "linkout":
           await write(`MATCH (x:${quote(a)}:${quote(`ns_${ns}`)} {${quote(KEYS[a])}: $key}) CREATE (x)-[:${quote(c)}]->(:Outside)`, { key: b });
           trace.push(`linkout:${l}`);
@@ -529,6 +589,8 @@ async function run(input, mode) {
           let detail;
           let count = c;
           if (isConnection) count = b;
+          // SPEC-ADPNEO-006: Write.Unavailable takes a count where the unique-constraint fault takes its detail.
+          else if (fault === "Unavailable" && b !== undefined && /^(once|times[0-9]+|for[0-9]+|reset)$/.test(b)) count = b;
           else if (b !== undefined) {
             const eq = b.indexOf("=");
             detail = eq < 0 ? { property: b } : { property: b.slice(0, eq), value: b.slice(eq + 1) };
@@ -609,6 +671,8 @@ export const observeTransport = (input) => run(input, "transport");
 export const observeCredentials = (input) => run(input, "credentials");
 export const observeSeeds = (input) => run(input, "seeds");
 export const observeSeedTransform = (input) => run(input, "seedtransform");
+/** SPEC-ADPNEO-006: the script runner against a chosen server, with extra adapter options (write-fault-probe.mjs). */
+export const runWriteFault = (input, server, options) => run(input, "writefault", { server, options });
 
 // SPEC-ADPNEO-005's readValues: a record's key, with its v (a node) or w (a relationship) as stored, `{v=[2,97,1]}`.
 function renderValues(r) {

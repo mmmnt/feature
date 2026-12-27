@@ -146,6 +146,10 @@
         "module": "adapters/neo4j/fixtures/probe.mjs",
         "export": "observeTransport"
       },
+      "ObserveNeo4jWriteFault": {
+        "module": "adapters/neo4j/fixtures/write-fault-probe.mjs",
+        "export": "observeWriteFault"
+      },
       "ObserveNeo4jCredentials": {
         "module": "adapters/neo4j/fixtures/probe.mjs",
         "export": "observeCredentials"
@@ -256,6 +260,7 @@
       "adapters/kms/transport.feat",
       "adapters/kurrent/transport.feat",
       "adapters/neo4j/transport.feat",
+      "adapters/neo4j/write-fault.feat",
       "adapters/kafka/broker-loss.feat",
       "adapters/kurrent/broker-loss.feat"
     ]

@@ -1,4 +1,4 @@
-// @mmmnt/feat-adapter-neo4j (SPEC-ADPNEO-001, -002) — Neo4j as a Feat service.
+// @mmmnt/feat-adapter-neo4j (SPEC-ADPNEO-001, -002, -006) — Neo4j as a Feat service.
 //
 // Neo4j Change Data Capture is an Enterprise/Aura feature, so a Community server has no change feed: the
 // capture window is a SNAPSHOT of the namespace's graph taken at start and compared at peek/stop. The
@@ -9,6 +9,11 @@
 // The adapter's own (instrument) driver is connected to the product directly and never through a proxy;
 // transport faults (Connection.*) are armed on a Toxiproxy proxy in front of the SYSTEM's path through
 // @mmmnt/feat-fault-proxy (SPEC-FPX-001).
+//
+// Write.Unavailable (SPEC-ADPNEO-006, with options.writeFault) is an APOC Core before-commit trigger the adapter
+// installs, conditioned on the namespace label: the server refuses every commit that writes in the namespace, and
+// reads, which commit nothing, answer. Installs take hold on the server's trigger refresh, so the arm and the reset
+// are decided by a probe write the server refuses, then accepts.
 
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -34,6 +39,8 @@ export type Neo4jAdapterErrorCode =
   | "NODE_KEY_UNDECLARED"
   | "NAMESPACE_BREACH"
   | "FAULT_UNSUPPORTED"
+  // SPEC-ADPNEO-006 (WF-4, WF-9): the server did not confirm the write fault's trigger within armTimeoutMs.
+  | "FAULT_ARM_TIMEOUT"
   | "OPTIONS_INVALID"
   | "CREDENTIAL_FILE_UNREADABLE"
   | "SEED_RELATIONSHIP_INVALID"
@@ -96,6 +103,13 @@ export interface Neo4jOptions {
   proxy?: Neo4jProxyOptions;
   /** SPEC-ADPNEO-005: a spec host that transforms every seed call's records before they are written. */
   seedTransform?: unknown;
+  /** SPEC-ADPNEO-006: the server runs APOC Core with triggers enabled; the catalog gains Write.Unavailable. */
+  writeFault?: Neo4jWriteFaultOptions;
+}
+
+export interface Neo4jWriteFaultOptions {
+  /** How long the arm (and the reset) waits for the server to confirm the trigger by a probe write. Default 5000. */
+  armTimeoutMs?: number;
 }
 
 interface Neo4jConfig {
@@ -132,6 +146,13 @@ const NAMESPACE_PATTERN = /^s[0-9a-f]{12}$/;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Marks the placeholder a fault leaves in the namespace; never reported. */
 const FAULT_MARK = "__feat_fault";
+/** Marks the probe node the write fault's arm and reset commit; never reported. */
+const PROBE_MARK = "__feat_probe";
+/** The code the server answers a commit an APOC trigger refused with. */
+const HOOK_FAILED = "Neo.ClientError.Transaction.TransactionHookFailed";
+const PROBE_POLL_MS = 20;
+/** Neither the fault's placeholder nor the write fault's probe is ever reported. */
+const HIDDEN = (v: string): string => `${v}.${FAULT_MARK} IS NULL AND ${v}.${PROBE_MARK} IS NULL`;
 const POLL_MS = 50;
 const BATCH = 1000;
 const CONNECTION_FAULTS = ["Timeout", "ConnectionReset", "Partition"] as const;
@@ -231,6 +252,8 @@ class Neo4jAdapter implements FeatServiceAdapter {
     const catalog: Record<string, Record<string, readonly FaultCount[]>> = {
       Write: { UNIQUE_CONSTRAINT_VIOLATION: ["reset"] },
     };
+    // SPEC-ADPNEO-006: Write.Unavailable only with options.writeFault (WF-5).
+    if (this.options.writeFault !== undefined) catalog.Write!.Unavailable = ["reset"];
     const proxy = this.options.proxy;
     if (proxy !== undefined) {
       this.proxy = createFaultProxy({
@@ -282,6 +305,13 @@ class Neo4jAdapter implements FeatServiceAdapter {
     const sources = (["uri", "uriEnv", "uriFile"] as const).filter((k) => o[k] !== undefined);
     if (o.uriFile !== undefined && sources.length > 1) {
       return new Neo4jAdapterError("OPTIONS_INVALID", `the options name more than one uri source: ${sources.join(", ")}; give exactly one with uriFile`);
+    }
+    const w = o.writeFault as unknown;
+    if (w !== undefined) {
+      const ms = typeof w === "object" && w !== null && !Array.isArray(w) ? (w as { armTimeoutMs?: unknown }).armTimeoutMs : null;
+      if (ms === null || (ms !== undefined && !(Number.isInteger(ms) && (ms as number) >= 1))) {
+        return new Neo4jAdapterError("OPTIONS_INVALID", "options.writeFault is an object whose armTimeoutMs, when given, is an integer of at least 1");
+      }
     }
     const a = o.auth as Partial<Neo4jAuthFromEnv & Neo4jAuthFromFile> | undefined;
     if (a !== undefined) {
@@ -384,7 +414,140 @@ class Neo4jAdapter implements FeatServiceAdapter {
       const message = e instanceof Error ? e.message : String(e);
       throw new Neo4jAdapterError("NEO4J_UNREACHABLE", `the server at ${redact(uri)} did not answer: ${message}`);
     }
+    if (this.options.writeFault !== undefined) await this.checkTriggers();
     if (this.proxy !== undefined) this.opened = await this.proxy.open();
+  }
+
+  // ── the write fault (SPEC-ADPNEO-006) ─────────────────────────────────────
+
+  private homeDatabase: string | undefined;
+
+  private get armTimeoutMs(): number {
+    return this.options.writeFault?.armTimeoutMs ?? 5000;
+  }
+
+  private get triggerName(): string {
+    return `feat_${this.namespace}_write`;
+  }
+
+  /** The database the namespace lives in: the instrument's home database. */
+  private async database(): Promise<string> {
+    if (this.homeDatabase === undefined) {
+      const result = await this.run("CALL db.info() YIELD name RETURN name", {}, "READ");
+      this.homeDatabase = String(result.records[0]?.get("name"));
+    }
+    return this.homeDatabase;
+  }
+
+  /** One statement against the system database, where APOC keeps its triggers. */
+  private async system(query: string, params: Props = {}, mode: "READ" | "WRITE" = "WRITE"): Promise<QueryResult> {
+    const session: Session = this.db().session({ database: "system", defaultAccessMode: mode === "READ" ? neo4j.session.READ : neo4j.session.WRITE });
+    try {
+      return await session.run(query, params, { metadata: { app: this.tag } });
+    } finally {
+      await session.close();
+    }
+  }
+
+  /** WF-5: the server can install a trigger. apoc.trigger.show reads the system database and writes nothing. */
+  private async checkTriggers(): Promise<void> {
+    try {
+      await this.system("CALL apoc.trigger.show($db) YIELD name RETURN count(name) AS n", { db: await this.database() }, "READ");
+    } catch (e) {
+      const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code: unknown }).code) : "";
+      const message = e instanceof Error ? (e.message.split("\n")[0] ?? "") : String(e);
+      const why =
+        code === "Neo.ClientError.Procedure.ProcedureNotFound"
+          ? "apoc.trigger.show is not registered (APOC Core is not installed)"
+          : /not been enabled/i.test(message)
+            ? "apoc.trigger.enabled is not true on the server"
+            : `apoc.trigger.show failed: ${message}`;
+      await this.closeDriver();
+      throw new Neo4jAdapterError("OPTIONS_INVALID", `options.writeFault needs APOC Core's triggers, and ${why}`);
+    }
+  }
+
+  /** The trigger's statement: fail the commit when it writes anything in the namespace, the fault's placeholder aside. */
+  private triggerStatement(): string {
+    const L = quote(this.nsLabel);
+    const key = JSON.stringify(this.nsLabel);
+    const own = (v: string) => `${v}:${L} AND ${v}.${FAULT_MARK} IS NULL`;
+    const live = (v: string) => `NOT ${v} IN $deletedNodes AND ${own(v)}`;
+    return [
+      `WITH [n IN $createdNodes WHERE ${own("n")}] AS created,`,
+      `  [n IN coalesce($assignedLabels[${key}], []) WHERE n.${FAULT_MARK} IS NULL] AS labelled,`,
+      `  coalesce($removedLabels[${key}], []) AS unlabelled,`,
+      `  reduce(acc = [], k IN keys($assignedNodeProperties) | acc + [e IN $assignedNodeProperties[k] WHERE ${live("e.node")}]) AS assigned,`,
+      `  reduce(acc = [], k IN keys($removedNodeProperties) | acc + [e IN $removedNodeProperties[k] WHERE ${live("e.node")}]) AS removed,`,
+      `  [r IN $createdRelationships WHERE startNode(r):${L} OR endNode(r):${L}] AS linked,`,
+      `  [r IN $deletedRelationships WHERE (NOT startNode(r) IN $deletedNodes AND startNode(r):${L}) OR (NOT endNode(r) IN $deletedNodes AND endNode(r):${L})] AS unlinked`,
+      `CALL apoc.util.validate(size(created) + size(labelled) + size(unlabelled) + size(assigned) + size(removed) + size(linked) + size(unlinked) > 0,`,
+      `  'Write.Unavailable is armed on ${this.nsLabel}: the write is refused', [0])`,
+      `RETURN 0`,
+    ].join("\n");
+  }
+
+  /** Commits a probe node; false when the server refused the commit by a trigger. */
+  private async probeCommits(query: string): Promise<boolean> {
+    try {
+      await this.run(query);
+      return true;
+    } catch (e) {
+      if (typeof e === "object" && e !== null && (e as { code?: unknown }).code === HOOK_FAILED) return false;
+      throw e;
+    }
+  }
+
+  private get createProbe(): string {
+    return `CREATE (:${quote(this.nsLabel)} {${PROBE_MARK}: true})`;
+  }
+
+  private get deleteProbes(): string {
+    return `MATCH (n:${quote(this.nsLabel)}) WHERE n.${PROBE_MARK} IS NOT NULL DETACH DELETE n`;
+  }
+
+  private async armWriteFault(): Promise<void> {
+    const db = await this.database();
+    await this.system("CALL apoc.trigger.install($db, $name, $statement, { phase: 'before' })", { db, name: this.triggerName, statement: this.triggerStatement() });
+    // Owner ruling 15: the arm is the server's refusal of a probe write; armTimeoutMs bounds only its absence.
+    const deadline = Date.now() + this.armTimeoutMs;
+    for (;;) {
+      if (!(await this.probeCommits(this.createProbe))) return;
+      // The probe committed before the trigger took hold: delete it. A refused delete is the arm's evidence too, and
+      // the probe, never reported, goes with the namespace at reset.
+      if (!(await this.probeCommits(this.deleteProbes))) return;
+      if (Date.now() >= deadline) break;
+      await sleep(PROBE_POLL_MS);
+    }
+    await this.system("CALL apoc.trigger.drop($db, $name)", { db, name: this.triggerName });
+    await this.probeCommits(this.deleteProbes).catch(() => false);
+    throw new Neo4jAdapterError(
+      "FAULT_ARM_TIMEOUT",
+      `the server refused no probe write within armTimeoutMs (${this.armTimeoutMs} ms) of installing the trigger ${this.triggerName}; the trigger is removed`,
+    );
+  }
+
+  /** WF-9: drop the namespace's triggers, then wait, at most armTimeoutMs, until a probe write commits. */
+  private async disarmWriteFault(): Promise<void> {
+    const db = await this.database();
+    const listed = await this.system("CALL apoc.trigger.show($db) YIELD name RETURN name", { db }, "READ");
+    const names = listed.records.map((r) => String(r.get("name"))).filter((n) => n.startsWith(`feat_${this.namespace}_`));
+    for (const name of names) await this.system("CALL apoc.trigger.drop($db, $name)", { db, name });
+    if (names.length === 0) return;
+    const deadline = Date.now() + this.armTimeoutMs;
+    for (;;) {
+      if (await this.probeCommits(this.createProbe)) {
+        await this.run(this.deleteProbes);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        throw new Neo4jAdapterError(
+          "FAULT_ARM_TIMEOUT",
+          `reset: the server still refused a probe write armTimeoutMs (${this.armTimeoutMs} ms) after the trigger ${names.join(", ")} was dropped`,
+        );
+      }
+      await sleep(PROBE_POLL_MS);
+    }
   }
 
   private async closeDriver(): Promise<void> {
@@ -441,9 +604,9 @@ class Neo4jAdapter implements FeatServiceAdapter {
     try {
       rows = await session.executeRead(
         async (tx) => ({
-          nodes: await tx.run(`MATCH (n:${ns}) WHERE n.${FAULT_MARK} IS NULL RETURN elementId(n) AS id, labels(n) AS labels, properties(n) AS props`),
+          nodes: await tx.run(`MATCH (n:${ns}) WHERE ${HIDDEN("n")} RETURN elementId(n) AS id, labels(n) AS labels, properties(n) AS props`),
           rels: await tx.run(
-            `MATCH (a:${ns})-[r]->(b:${ns}) WHERE a.${FAULT_MARK} IS NULL AND b.${FAULT_MARK} IS NULL RETURN elementId(a) AS a, elementId(b) AS b, type(r) AS type, properties(r) AS props`,
+            `MATCH (a:${ns})-[r]->(b:${ns}) WHERE ${HIDDEN("a")} AND ${HIDDEN("b")} RETURN elementId(a) AS a, elementId(b) AS b, type(r) AS type, properties(r) AS props`,
           ),
           breach: await tx.run(`MATCH (a:${ns})-[r]-(b) WHERE NOT b:${ns} RETURN type(r) AS type LIMIT 1`),
         }),
@@ -569,7 +732,7 @@ class Neo4jAdapter implements FeatServiceAdapter {
       const ns = quote(this.nsLabel);
       for (const h of hints as { label: string; prop: string; value: unknown }[]) {
         const result = await this.run(
-          `MATCH (n:${quote(h.label)}:${ns}) WHERE n.${quote(h.prop)} = $value AND n.${FAULT_MARK} IS NULL RETURN labels(n) AS labels, properties(n) AS props`,
+          `MATCH (n:${quote(h.label)}:${ns}) WHERE n.${quote(h.prop)} = $value AND ${HIDDEN("n")} RETURN labels(n) AS labels, properties(n) AS props`,
           { value: h.value },
           "READ",
         );
@@ -678,7 +841,7 @@ class Neo4jAdapter implements FeatServiceAdapter {
             const ids: string[] = [];
             for (const [label, key, value] of [rel.from, rel.to]) {
               const found = await tx.run(
-                `MATCH (n:${quote(label)}:${ns}) WHERE toString(n.${quote(key)}) = $value AND n.${FAULT_MARK} IS NULL RETURN elementId(n) AS id LIMIT 1`,
+                `MATCH (n:${quote(label)}:${ns}) WHERE toString(n.${quote(key)}) = $value AND ${HIDDEN("n")} RETURN elementId(n) AS id LIMIT 1`,
                 { value },
               );
               const id = found.records[0]?.get("id");
@@ -716,6 +879,13 @@ class Neo4jAdapter implements FeatServiceAdapter {
     if (arm.forMs !== undefined && !entry.includes("for")) {
       throw new Neo4jAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' declares only ${declared}, not for ${arm.forMs}ms`);
     }
+    if (arm.operation === "Write" && arm.fault === "Unavailable") {
+      if (arm.detail !== undefined && Object.keys(arm.detail).length > 0) {
+        throw new Neo4jAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' takes no detail`);
+      }
+      await this.armWriteFault();
+      return;
+    }
     if (arm.operation === "Connection") {
       await this.proxy!.arm(arm.fault, {}, arm.forMs !== undefined ? { forMs: arm.forMs } : {});
       return;
@@ -741,6 +911,8 @@ class Neo4jAdapter implements FeatServiceAdapter {
 
   async reset(): Promise<void> {
     if (this.proxy !== undefined && this.opened !== undefined) await this.proxy.disarm();
+    // SPEC-ADPNEO-006: the triggers go first, so the namespace's graph can be deleted.
+    if (this.options.writeFault !== undefined) await this.disarmWriteFault();
     const constraints = await this.run("SHOW CONSTRAINTS YIELD name WHERE name STARTS WITH $prefix RETURN name", { prefix: `feat_${this.namespace}_` }, "READ");
     for (const r of constraints.records) await this.run(`DROP CONSTRAINT ${quote(String(r.get("name")))} IF EXISTS`);
     for (;;) {
