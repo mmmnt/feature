@@ -281,8 +281,8 @@ is commit-msg; enable it once per clone:
 git config core.hooksPath .githooks
 ```
 
-The integration tier (`feat.integration.config.json`) has no CI job and `ci-local.sh` does not run
-it. A change to an adapter's integration behaviour needs a local run of that tier before pushing:
+The integration tier (`feat.integration.config.json`) runs in CI's `integration` job, and so in
+`ci-local.sh` too (`--job integration`). To run just that tier:
 `node packages/feature/bin/run.js generate -c feat.integration.config.json`, then
 `node packages/feature/bin/run.js run --config feat.integration.config.json`.
 
@@ -299,8 +299,7 @@ CI.
 - A change to the language closes four layers in one change: the grammar reference, a corpus
   exemplar, the parser and IR, and the whole corpus re-validated.
 - A design change comes with an ADR in [`docs/adr/`](docs/adr/README.md).
-- CI is the gate; run the integration tier locally when you change an adapter's integration
-  behaviour (it has no CI job).
+- CI is the gate, the integration tier included; nothing needs a local run before a push.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 

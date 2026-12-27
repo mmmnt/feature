@@ -226,12 +226,25 @@ function proxyEnvironment() {
       const r = await fetch(`${api}/version`);
       if (!r.ok) throw new Error(String(r.status));
     });
+    // Ready means the agent ANSWERED: Docker's port proxy accepts a connection to a published port before anything
+    // listens inside, and closes it once the inner dial fails, so a bare connect proves nothing and a first request
+    // sent too early is lost. The probe request names a closed port, so the agent answers with a client error.
     await until("the peer agent", () => new Promise((resolve, reject) => {
       const s = net.connect(controlPort, "127.0.0.1");
-      s.on("connect", () => { s.destroy(); resolve(); });
+      let buf = "";
+      s.on("connect", () => s.write(JSON.stringify({ cs: "kurrentdb://127.0.0.1:1?tls=false&defaultDeadline=2000", stream: "ready", type: "Ready", state: "any" }) + "\n"));
+      s.on("data", (d) => {
+        buf += d;
+        if (buf.includes("\n")) { s.destroy(); resolve(); }
+      });
       s.on("error", reject);
+      s.on("close", () => { if (!buf.includes("\n")) reject(new Error("closed before the agent answered")); });
     }));
-    return { tox, peer, api, controlPort };
+    // The proxy reaches the database at its container address on the bridge network, never through a published port:
+    // those are bound to the host's loopback, and host.docker.internal resolves only on Docker Desktop (a Linux
+    // runner's Docker has no such name, and the host's 127.0.0.1 is not the container's).
+    const upstream = `${(await dockerAsync(["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", kdb.name])).trim()}:2113`;
+    return { tox, peer, api, controlPort, upstream };
   })();
   return proxyPromise;
 }
@@ -351,7 +364,7 @@ async function run(input, mode) {
         ? {
             proxy: {
               api: env.api,
-              upstream: `host.docker.internal:${kdb.port}`,
+              upstream: env.upstream,
               ...(mode === "broker-loss" ? { container: kdb.name } : {}),
             },
           }

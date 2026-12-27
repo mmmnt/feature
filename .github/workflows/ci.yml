@@ -163,6 +163,29 @@ jobs:
             .feature/coverage/lcov.info
           if-no-files-found: ignore
 
+  integration:
+    # The integration tier (feat.integration.config.json): the adapter suites against real containers on the runner's
+    # Docker, each adapter's fixture starting its pinned image. Before this job it was the one local duty (ADR-0031).
+    name: Integration tier (adapters against real containers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Pull the adapter test images (retried)
+        run: bash scripts/ci-pull-images.sh
+      - name: feat generate (integration tier)
+        run: node packages/feature/bin/run.js generate -c feat.integration.config.json
+      - name: feat run (integration tier)
+        run: node packages/feature/bin/run.js run --config feat.integration.config.json
+
   runner-vitest:
     # SPEC-RT-010: `feat run` exits 2 on a configuration error under every vitest major the peer range admits.
     # One job per proved major, plus `latest`, which fails SPEC-RT-010 when it resolves to a major the spec has
