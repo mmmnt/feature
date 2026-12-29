@@ -163,8 +163,15 @@
             },
             "detail": {
               "type": "object"
+            },
+            "forMs": {
+              "type": "integer",
+              "minimum": 1
             }
           }
+        },
+        "heal": {
+          "type": "boolean"
         }
       }
     },
@@ -193,9 +200,8 @@
         "hostSawDetail": {
           "type": "object"
         },
-        "hostSawForMs": {
-          "type": "integer",
-          "minimum": 1
+        "hostSawHeal": {
+          "type": "string"
         }
       }
     },

@@ -1,5 +1,6 @@
 // The probe behind `ArmFault` (SPEC-RPC-001, fault shape C): the stdio service adapter against the fake host,
-// asked the harness's own question (faultProblem) before arming, and read back from the host's log.
+// asked the harness's own question (faultProblem) before arming, and read back from the host's log. With heal: true the
+// probe then heals the arm as the harness does once the trigger has answered (founder 2026-12-29, Q1 (a)).
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,20 +19,25 @@ export async function armFault(input) {
     namespace: "s0599e33863c1",
     registry: new HostRegistry(),
   });
-  const seen = () => readFileSync(logFile, "utf8").split("\n").filter((l) => l.startsWith("fault "));
+  const lines = () => readFileSync(logFile, "utf8").split("\n");
+  const seen = () => lines().filter((l) => l.startsWith("fault "));
+  const healed = () => lines().filter((l) => l.startsWith("heal "));
   await adapter.setup();
   try {
     const problem = faultProblem(adapter, { service: "kv", ...input.arm });
     if (problem !== undefined) return { status: "ERR", body: { code: "FAULT_UNSUPPORTED", detail: problem, hostSawFault: seen().length > 0 } };
     await adapter.fault(input.arm);
+    if (input.heal === true) await adapter.heal(input.arm);
     const [, kind, times, ...rest] = seen()[0].split(" ");
+    const heal = healed()[0]?.split(" ")[1];
     const detail = rest.join(" ").trim();
     return {
       status: "OK",
       body: {
         armed: true,
         hostSawKind: kind,
-        ...(times.startsWith("for") ? { hostSawForMs: Number(times.slice(3)) } : { hostSawTimes: times === "reset" ? "reset" : Number(times) }),
+        hostSawTimes: times === "reset" ? "reset" : Number(times),
+        ...(heal !== undefined ? { hostSawHeal: heal } : {}),
         ...(detail !== "" ? { hostSawDetail: JSON.parse(detail) } : {}),
       },
     };

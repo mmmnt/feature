@@ -120,16 +120,20 @@ export class StdioServiceAdapter extends Role implements FeatServiceAdapter {
     this.faults = catalog;
   }
   /**
-   * Arm a fault: kind = "<operation>.<fault>"; a count of n is times n, `until reset` is untilReset, a timed fault
-   * (ADR-0023 amendment) is forMs alone, never with untilReset; the detail goes as is.
+   * Arm a fault: kind = "<operation>.<fault>"; a count of n is times n, `until reset` is untilReset, and so is a timed
+   * fault (ADR-0023 amendment, re-anchored by flmnt e980a9f5): it is held until the harness heals it; the detail goes as is.
    */
   async fault(arm: FaultArm): Promise<void> {
     await this.call("fault", {
       service: this.key,
       kind: `${arm.operation}.${arm.fault}`,
-      ...(arm.forMs !== undefined ? { forMs: arm.forMs } : arm.times === "reset" ? { untilReset: true } : { times: arm.times }),
+      ...(arm.times === "reset" ? { untilReset: true } : { times: arm.times }),
       ...(arm.detail !== undefined ? { detail: arm.detail } : {}),
     });
+  }
+  /** Heal a timed fault (founder 2026-12-29, Q1 (a)): the protocol's heal request, { service, kind }, forMs after the trigger answered. */
+  async heal(arm: FaultArm): Promise<void> {
+    await this.call("heal", { service: this.key, kind: `${arm.operation}.${arm.fault}` });
   }
   protected services(): string[] {
     return [this.key];
