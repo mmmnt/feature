@@ -1,4 +1,4 @@
-# EXT-19 amendment, `for` counts from the trigger's answer: feature request and rulings workshop (draft)
+# EXT-19 amendment, `for` counts from the trigger's answer: feature request and rulings workshop
 
 Requested by flmnt for its FOW-4 timed-fault race (flmnt exploration 9d4c91a0-2740-53d1-a228-02e57f84300e). The flmnt
 founder ruled on 2026-12-29, verbatim "Re-anchor `for` (Recommended)" (flmnt decision
@@ -6,10 +6,15 @@ e980a9f5-a6e0-515c-882b-ed02df4ff6ef): "In Feature, EXT-19's `for <ms>` now coun
 `when` invoke answers, not from the arm. The runtime arms the fault with no deadline and disarms it forMs after the
 trigger returns. flmnt takes it with a Feature version bump."
 
-Status: **DRAFT**. The ruling is the request. As with EXT-20, this repository's specs, ADR and exemplar move only on a
-founder agreement of this workshop: the text below amends agreed specs (SPEC-RT-003, SPEC-RPC-001, SPEC-FPX-001,
-SPEC-ADPNEO-002, SPEC-ADPKUR-002), corpus exemplar #15, the grammar reference and ADR-0023, and it reopens an
-alternative ADR-0023 rejected. Nothing is built.
+Status: **AGREED** by the founder 2026-12-29 (flmnt decision 8d0d7813-a3c7-5ff7-903a-d8807a14fc09), verbatim: Q1 "(a)
+Harness heals (Recommended)", Q2 "(a) Re-anchor everywhere (Recommended)", Q3 to Q5 "Agreed on all (Recommended)",
+meaning Q3 (a), Q4 (b) and Q5 as recommended.
+
+The amendments are home: SPEC-RT-003 (`packages/feat-runtime/harness-faults.feat`), SPEC-RPC-001
+(`adapters/stdio-jsonrpc/transport.feat` and `schemas/feat-host-protocol.schema.json`), SPEC-FPX-001
+(`adapters/fault-proxy/fault-proxy.feat`), SPEC-ADPNEO-002 and SPEC-ADPKUR-002 (`adapters/{neo4j,kurrent}/transport.feat`),
+corpus exemplar #15, the grammar reference's `fault` row and ADR-0023's amendment "Timed faults count from the
+trigger's answer". This file stays because those specs' headers cite it.
 
 ## The defect (why flmnt asked)
 
@@ -86,5 +91,5 @@ pass" (the stub's Ping waits 2000 ms *inside* the invoke, then appends ok) all d
 
 ## Verification state
 
-- Nothing is built and no spec is edited. The amendments are drafted here, as the table above, for the founder's
-  agreement of Q1 to Q5.
+- Built under the recommendations, as the table above says; the specs stay `status agreed`, and tooling records built
+  and verified.
