@@ -6,19 +6,29 @@ import { createHarness, PredictionViolation, HarnessConfigurationError } from ".
 const INLINE = { schemas: { Placed: { type: "object" } }, goldens: {} };
 
 // A manual clock (SPEC-RT-003, timed faults; ADR-0041's pattern): time moves only when something waits on it, and
-// then jumps to the end of that wait, so a timed-fault scenario never races wall time.
+// then jumps to the end of that wait, so a timed-fault scenario never races wall time. Waits fire in the order they
+// fall due (the earlier registration first on a tie), one per turn of the event loop, so a heal due at 1500 fires
+// before a further append due at 2000 whichever was registered first.
 function manualClock() {
   let t = 0;
+  let seq = 0;
+  const pending = [];
+  const tick = () => {
+    const live = pending.filter((e) => !e.handle.cancelled);
+    pending.length = 0;
+    pending.push(...live);
+    if (pending.length === 0) return;
+    pending.sort((x, y) => x.due - y.due || x.seq - y.seq);
+    const next = pending.shift();
+    t = Math.max(t, next.due);
+    next.fn();
+  };
   return {
     now: () => t,
     setTimeout(fn, ms) {
       const handle = { cancelled: false };
-      const due = t + ms;
-      setImmediate(() => {
-        if (handle.cancelled) return;
-        t = Math.max(t, due);
-        fn();
-      });
+      pending.push({ due: t + ms, seq: seq++, fn, handle });
+      setImmediate(tick);
       return handle;
     },
     clearTimeout(handle) {

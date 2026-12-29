@@ -74,7 +74,7 @@ export interface Fault {
   detail?: Record<string, unknown>;
   /** Consumption: n calls (1 = once), or "reset" for every call until the case ends. */
   times: number | "reset";
-  /** ADR-0023 amendment "Timed faults": held for this many ms of wall time after its arm, then healed by its owner. Only with times "reset". */
+  /** ADR-0023 amendment "Timed faults" (re-anchored, flmnt e980a9f5): held with no deadline from its arm, then healed by the harness this many ms of wall time after the trigger answered. Only with times "reset". */
   forMs?: number;
 }
 
@@ -326,7 +326,10 @@ export interface FaultArm {
   fault: string;
   detail?: Record<string, unknown>;
   times: number | "reset";
-  /** A timed fault (ADR-0023 amendment): the adapter heals it once forMs of wall time has passed since fault() resolved. */
+  /**
+   * A timed fault (ADR-0023 amendment, re-anchored by flmnt e980a9f5): fault() holds it with no deadline, and the harness
+   * calls heal() with the same arm forMs of wall time after the trigger answered.
+   */
   forMs?: number;
 }
 export interface FaultFiring {
@@ -342,6 +345,13 @@ export interface FeatServiceAdapter extends ReportsNamespace {
   readonly acceptsFaultDetail?: boolean;
   /** Arm a fault as a precondition; reset() MUST disarm everything. The adapter's own capture, read and seed are never faulted. */
   fault?(arm: FaultArm): Promise<void>;
+  /**
+   * Heal a timed fault (ADR-0023 amendment "Timed faults count from the trigger's answer"): the harness calls it with the
+   * arm it passed to fault(), forMs after the trigger answered, on its injected clock. Required to offer a timed fault: an
+   * adapter whose catalog declares `for` but has no heal() is FAULT_UNSUPPORTED for a timed fault. reset() still disarms
+   * a timed fault not yet healed.
+   */
+  heal?(arm: FaultArm): Promise<void>;
   /** Optional: how often each armed fault was consumed. Absent = consumption is not observed (not checked). */
   firedFaults?(): Promise<FaultFiring[]>;
   /** Declares the observation modes served; an adapter that declares nothing is { diff: "native", state: true }. */

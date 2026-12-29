@@ -170,6 +170,9 @@ a service) a namespace check. For each case in that file, in this order:
 7. The trigger: `invoke(command, input, actor?)` for `when:`, or
    `deliver(event, payload)` for each delivery (on the response adapter for
    `deliver … to response`, ADR-0036).
+   Once the trigger has answered, `heal(arm)` for each timed fault (`for <n>ms`),
+   `forMs` later; the window waits until every heal has answered. A trigger that
+   throws heals nothing (ADR-0023 amendment, 2026-12-29).
 8. The convergence wait (below).
 9. `stopCapture()` on every service adapter closes the window and returns the
     records.
@@ -197,7 +200,8 @@ then on the response adapter.
 | `observes` | no | The observation modes served. Default `{ diff: "native", state: true }`. |
 | `faults` | no | The fault catalog. |
 | `acceptsFaultDetail` | no | `false` when the adapter cannot carry a fault's `{ json }` detail to the product. Default `true`. |
-| `fault(arm)` | no | Arm a fault as a precondition. |
+| `fault(arm)` | no | Arm a fault as a precondition. A timed fault (`forMs`) is held with no deadline. |
+| `heal(arm)` | no | Heal a timed fault, called with the arm `fault()` received, `forMs` after the trigger answered. Required to offer a timed fault: without it a timed fault is `FAULT_UNSUPPORTED`. |
 | `firedFaults()` | no | How often each armed fault was consumed. |
 | `setClock(clock)` | no | Receive the scenario clock. |
 | `setSeed(seed)` | no | Receive the case's random seed, or `null` (ADR-0029). |

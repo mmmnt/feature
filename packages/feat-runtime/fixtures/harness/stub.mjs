@@ -6,8 +6,12 @@
 // on the `store` service stub, each answering ok or the name of the fault that was consumed.
 // Ping { hold: true } blocks inside invoke until the probe calls the shared log's release() (SPEC-RT-007).
 // deliver (bool, ADR-0036): offers deliver() on either role; a payload `answer` is answered (ADR-0037).
-// Ping { then: { waitMs, appends } }: after its appends, wait waitMs on the clock and append again (timed faults).
-// A fault armed with forMs answers its name until arm + forMs on the clock, then heals (noted heal:<service>=<Op>/<Fault>).
+// Timed faults (SPEC-RT-003, re-anchored by flmnt e980a9f5): Ping { delayMs } waits delayMs on the clock inside the invoke
+// before its appends; Ping { then: { waitMs, appends } } answers at once and makes the further appends waitMs after the
+// answer, on the clock, outside the invoke; Ping { throws: true } throws after its appends, so the trigger never answers.
+// A delivered payload carrying delayMs and appends does the same inside the delivery. A fault armed with forMs is held
+// with no deadline until heal() (noted heal:<service>=<Op>/<Fault>); heal: false leaves heal() out. settle: true offers
+// settle(), which answers true once every pending further append has been made.
 // setupThrows (response only): its setup() throws an Error with that code (SPEC-RT-008).
 
 const log = () => (globalThis.__featHarnessProbe ??= { calls: [], readHint: undefined });
@@ -35,6 +39,8 @@ export function createAdapter(config) {
   if (o.deliver === true)
     adapter.deliver = async (event, payload) => {
       note(`deliver:${key}=${event}${payload?.n !== undefined ? `/${payload.n}` : ""}`);
+      if (payload?.delayMs !== undefined) await new Promise((resolve) => clock().setTimeout(resolve, payload.delayMs));
+      for (let i = 0; i < (payload?.appends ?? 0); i++) stores().get("store")?.consume("AppendToStream");
       if (payload?.answer !== undefined) return { status: "OK", body: payload.answer };
     };
   if (config.key === undefined) {
@@ -48,11 +54,19 @@ export function createAdapter(config) {
     adapter.invoke = async (command, input) => {
       note(`${opened ? "invoke" : "execute"}:${command}`);
       if (input?.hold === true) await new Promise((resolve) => (log().release = resolve));
+      if (input?.delayMs !== undefined) await new Promise((resolve) => clock().setTimeout(resolve, input.delayMs));
       for (let i = 0; i < (input?.appends ?? 0); i++) stores().get("store")?.consume("AppendToStream");
-      // Ping { then: { waitMs, appends } } (SPEC-RT-003, timed faults): wait waitMs on the clock, then append again.
+      if (input?.throws === true) throw new Error("the stub invoke threw before it answered");
+      // Ping { then: { waitMs, appends } } (SPEC-RT-003, timed faults): the further appends come waitMs after the answer,
+      // on the clock, outside the invoke.
       if (input?.then !== undefined) {
-        await new Promise((resolve) => clock().setTimeout(resolve, input.then.waitMs ?? 0));
-        for (let i = 0; i < (input.then.appends ?? 0); i++) stores().get("store")?.consume("AppendToStream");
+        const later = new Promise((resolve) =>
+          clock().setTimeout(() => {
+            for (let i = 0; i < (input.then.appends ?? 0); i++) stores().get("store")?.consume("AppendToStream");
+            resolve();
+          }, input.then.waitMs ?? 0),
+        );
+        (log().pending ??= []).push(later);
       }
       return { status: "OK", body: {} };
     };
@@ -61,19 +75,8 @@ export function createAdapter(config) {
   adapter.setup = async () => {};
   adapter.teardown = async () => {};
   let armed = [];
-  // A timed fault heals at its deadline (arm + forMs on the clock); the stub notes the heal the first time it is
-  // observed at or after the deadline: on a call, at stopCapture, or at firedFaults.
-  const heal = () => {
-    for (const a of armed)
-      if (a.deadline !== undefined && !a.healed && clock().now() >= a.deadline) {
-        a.healed = true;
-        a.remaining = 0;
-        note(`heal:${key}=${a.operation}/${a.fault}`);
-      }
-  };
   stores().set(key, {
     consume(operation) {
-      heal();
       const f = armed.find((a) => a.operation === operation && a.remaining > 0);
       if (f) {
         f.remaining -= 1;
@@ -92,12 +95,16 @@ export function createAdapter(config) {
         ...arm,
         remaining: arm.times === "reset" ? Infinity : arm.times,
         fired: 0,
-        ...(arm.forMs !== undefined ? { deadline: clock().now() + arm.forMs } : {}),
       });
     };
+    // A timed fault is held with no deadline until the harness heals it.
+    if (o.heal !== false)
+      adapter.heal = async (arm) => {
+        note(`heal:${key}=${arm.operation}/${arm.fault}`);
+        for (const a of armed) if (a.operation === arm.operation && a.fault === arm.fault) a.remaining = 0;
+      };
     if (o.observed !== false)
       adapter.firedFaults = async () => {
-        heal();
         note(`fired:${key}`);
         return armed.filter((a) => a.fired > 0).map((a) => ({ operation: a.operation, fault: a.fault, count: a.fired }));
       };
@@ -113,10 +120,14 @@ export function createAdapter(config) {
     note(`start:${key}`);
   };
   adapter.stopCapture = async () => {
-    heal();
     note(`stop:${key}`);
     return [];
   };
+  if (o.settle === true)
+    adapter.settle = async () => {
+      await Promise.all(log().pending ?? []);
+      return true;
+    };
   adapter.read = async (query) => {
     note(`read:${key}`);
     log().readHint = hint(query);
