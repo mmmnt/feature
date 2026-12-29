@@ -7,10 +7,16 @@
 //
 // The instrument's connection takes its credential and its CA from files the options name by path (the rule
 // SPEC-ADPKUR-005 and SPEC-ADPNEO-003 set): a credential is never required to sit in an environment variable.
+//
+// The adapter's own (instrument) client is connected to the product directly and never through a proxy; transport
+// faults (Connection.*) are armed on a Toxiproxy proxy in front of the SYSTEM's path through @mmmnt/feat-fault-proxy
+// (SPEC-FPX-001, SPEC-ADPRDS-003), only when options.proxy is set.
 
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { createClient } from "redis";
+import { createFaultProxy } from "@mmmnt/feat-fault-proxy";
+import type { FaultProxy, OpenProxy } from "@mmmnt/feat-fault-proxy";
 import { parseSeedTransform, SeedTransform, SeedTransformError } from "@mmmnt/feat-adapter-stdio-jsonrpc";
 import type { HostRegistry, SeedIdentity } from "@mmmnt/feat-adapter-stdio-jsonrpc";
 import type {
@@ -62,6 +68,17 @@ export interface RedisAuthFromFile {
   passwordFile: string;
 }
 
+/** SPEC-ADPRDS-003: the Toxiproxy proxy in front of the system's path (SPEC-FPX-001). No container: no BrokerLoss. */
+export interface RedisProxyOptions {
+  /** Toxiproxy API base URL. */
+  api: string;
+  /** host:port of the product as Toxiproxy reaches it (it can differ from the instrument's address). */
+  upstream: string;
+  /** The product label of the proxy name `feat-<ns>-<name>`. Default "redis". */
+  name?: string;
+  metrics?: string;
+}
+
 export interface RedisOptions {
   /** redis:// or rediss:// (TLS). No credentials in it: give them in `auth`. */
   url?: string;
@@ -75,6 +92,8 @@ export interface RedisOptions {
   tlsCAFile?: string;
   /** SPEC-ADPRDS-002: a spec host that transforms every seed call's records before they are written. */
   seedTransform?: unknown;
+  /** SPEC-ADPRDS-003: with it, the catalog holds Connection faults on the system's path; without it the catalog is empty. */
+  proxy?: RedisProxyOptions;
 }
 
 interface RedisConfig {
@@ -98,6 +117,7 @@ type Client = ReturnType<typeof createClient>;
 const NAMESPACE_PATTERN = /^s[0-9a-f]{12}$/;
 const SCAN_COUNT = "1000";
 const KINDS = ["string", "set", "hash", "list", "zset"] as const;
+const CONNECTION_FAULTS = ["Timeout", "ConnectionReset", "Partition"] as const;
 
 const byKey = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -167,8 +187,11 @@ function scored(reply: unknown): { member: string; score: number }[] {
 
 class RedisAdapter implements FeatServiceAdapter {
   readonly observes = { diff: "snapshot", state: true } as const;
-  /** No fault Redis can arm for one namespace alone: a fault is FAULT_UNSUPPORTED (the catalog is empty). */
-  readonly faults: FaultCatalog = {};
+  /**
+   * No server setting Redis can arm for one namespace alone, so none is used: without options.proxy the catalog is
+   * empty; with it, Connection faults on the namespace's own proxy (SPEC-ADPRDS-003).
+   */
+  readonly faults: FaultCatalog;
 
   private readonly namespace: string;
   private readonly options: RedisOptions;
@@ -177,6 +200,8 @@ class RedisAdapter implements FeatServiceAdapter {
   private readonly key: string;
   private readonly registry: HostRegistry | undefined;
   private transformer: SeedTransform | undefined;
+  private proxy: FaultProxy | undefined;
+  private opened: OpenProxy | undefined;
   /** How the last read() found its records: "KeyedLookup" or "NamespaceScan". */
   lastReadVia: "KeyedLookup" | "NamespaceScan" | null = null;
 
@@ -192,10 +217,29 @@ class RedisAdapter implements FeatServiceAdapter {
     this.options = config.options ?? {};
     this.key = config.key ?? "redis";
     this.registry = config.registry;
+
+    const catalog: Record<string, Record<string, readonly ("once" | "times" | "reset")[]>> = {};
+    const proxy = this.options.proxy;
+    if (proxy !== undefined) {
+      this.proxy = createFaultProxy({
+        api: proxy.api,
+        product: proxy.name ?? "redis",
+        upstream: proxy.upstream,
+        namespace: ns,
+        ...(proxy.metrics !== undefined ? { metrics: proxy.metrics } : {}),
+      });
+      catalog.Connection = Object.fromEntries(CONNECTION_FAULTS.map((f) => [f, ["reset" as const]]));
+    }
+    this.faults = catalog;
   }
 
   reportedNamespace(): string {
     return this.namespace;
+  }
+
+  /** The address the system under test connects to when `options.proxy` is configured (host side of the proxy). */
+  proxyListen(): string | undefined {
+    return this.opened?.listen;
   }
 
   private get prefix(): string {
@@ -299,6 +343,7 @@ class RedisAdapter implements FeatServiceAdapter {
       const message = e instanceof Error ? e.message : String(e);
       throw new RedisAdapterError("REDIS_UNREACHABLE", `the server at ${redact(url)} did not answer: ${message}`);
     }
+    if (this.proxy !== undefined) this.opened = await this.proxy.open();
   }
 
   private async closeClient(): Promise<void> {
@@ -312,7 +357,12 @@ class RedisAdapter implements FeatServiceAdapter {
     const t = this.transformer;
     this.transformer = undefined;
     if (t !== undefined) await t.teardown();
-    await this.closeClient();
+    try {
+      if (this.proxy !== undefined) await this.proxy.close();
+    } finally {
+      this.opened = undefined;
+      await this.closeClient();
+    }
   }
 
   // ── the snapshot ──────────────────────────────────────────────────────────
@@ -481,10 +531,25 @@ class RedisAdapter implements FeatServiceAdapter {
   // ── faults ────────────────────────────────────────────────────────────────
 
   async fault(arm: FaultArm): Promise<void> {
-    throw new RedisAdapterError("FAULT_UNSUPPORTED", `the fault '${arm.operation}.${arm.fault}' is not in the catalog (it is empty)`);
+    const where = `${arm.operation}.${arm.fault}`;
+    const entry = (this.faults[arm.operation] as Record<string, readonly string[]> | undefined)?.[arm.fault];
+    if (entry === undefined) {
+      throw new RedisAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' is not in the catalog (${this.describeCatalog()})`);
+    }
+    if (arm.times !== "reset") {
+      const asked = arm.times === 1 ? "once" : `times ${arm.times}`;
+      throw new RedisAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' declares only until reset, not ${asked}`);
+    }
+    await this.proxy!.arm(arm.fault);
+  }
+
+  private describeCatalog(): string {
+    const all = Object.entries(this.faults).flatMap(([op, faults]) => Object.keys(faults).map((f) => `${op}.${f}`));
+    return all.length === 0 ? "it is empty" : all.join(", ");
   }
 
   async reset(): Promise<void> {
+    if (this.proxy !== undefined && this.opened !== undefined) await this.proxy.disarm();
     const keys = await this.keys();
     for (let i = 0; i < keys.length; i += 500) await this.cmd(["UNLINK", ...keys.slice(i, i + 500)]);
     this.baseline = undefined;

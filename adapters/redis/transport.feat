@@ -1,0 +1,134 @@
+feat 1.0
+
+# SPEC-ADPRDS-003 — Redis adapter: transport faults on the system's path. Agreed by the founder 2026-12-17,
+# "all questions agreed" (flmnt decision 7ca718a9-4f22-505c-91db-de75aaad2776): R1 (a) Connection faults until reset
+# only, R2 (a) no BrokerLoss, R3 (a) no TLS-through-proxy scenario (the consumer's certificate names the proxy host).
+#
+# Requested by flmnt (EXT-15, its issue #324): a spec must arm a real cache failure at the integration tier, as
+# FLMNT-SPEC-HLT-001's silent-cache scenario and FLMNT-SPEC-SRV-005's silent-cache file need (flmnt rulings 981f4bba
+# and 195f56e5). Opened on the established path by flmnt ruling a5634942. It mirrors SPEC-ADPKUR-002 and
+# SPEC-ADPNEO-002: the mechanism is SPEC-FPX-001; this spec states what the Redis adapter promises on top of it.
+#
+# Why this answers SPEC-ADPRDS-001's reason for an empty catalog ("a server-wide setting would fault every other
+# namespace's run"): the fault is not a server setting. SPEC-FPX-001 opens one Toxiproxy proxy per namespace and
+# product, `feat-<ns>-redis`, and only the system of that namespace is pointed at it, so a toxic on it reaches that
+# namespace's system alone. SPEC-ADPRDS-001 is amended with it (observe.feat): the catalog is empty without `options.proxy`, and holds Connection with it.
+#
+# Integration tier only, like every transport.feat: the spec tier's config excludes this file (feat.config.json
+# specs.exclude gains adapters/redis/transport.feat), because the toolchain tier has no Toxiproxy.
+#
+# Topology: the system's Redis client is pointed at the proxy's listen address; the adapter's instrument client at the
+# product directly (`url` / `urlFile` vs `proxy.upstream`). TLS passes through the proxy untouched (Toxiproxy works on
+# TCP), so a rediss:// system client verifies the certificate against the name it dials: the consumer's certificate
+# must name the proxy's host. The fixture's server is plain redis://.
+# Fixture: a Redis container the TEST starts (SPEC-ADPRDS-001's image, pinned by digest) and a Toxiproxy container
+# (SPEC-FPX-001's image) in front of it; the system's client runs where the proxy's listen address is reachable (the
+# peer pattern of SPEC-ADPNEO-002's probe).
+# `ObserveRedisTransport { script }` runs a space-separated script against the adapter of SPEC-ADPRDS-001 with
+# `options.proxy` set. Steps: `setup:<ns>`, `start:<ns>`, `stop:<ns>`, `settle:<ns>`, `reset:<ns>`, `fired:<ns>`,
+# `read:<ns>` (as SPEC-ADPRDS-001), `fault:<ns>:<Operation>.<Fault>[:once|:times2]`, `noproxy` (the next setup
+# creates its adapter without `options.proxy`), and `set:<ns>:<key>:<value>`: the SYSTEM opens a client to <ns>'s
+# proxy listen address, with no reconnect, no offline queue and a 2 s deadline on the connection and the command,
+# writes the key under `<ns>:` and closes. Any error of that client (refused, reset, closed, or past the deadline) is
+# reported as `set:<ns>!TRANSPORT_FAILURE`. Trace and counts as in SPEC-ADPRDS-001.
+#
+# What the scenarios decide: a transport fault is on the SYSTEM's path only; the adapter observes on its own direct
+# connection, so under a fault the capture, settle and the state read still work, and an absence under a fault is
+# still provable. Whether the fault was consumed is unobserved (the proxy reports bytes, not activations: DESIGN.md
+# of the fault-proxy library).
+
+spec SPEC-ADPRDS-003 "Redis adapter: transport faults on the system's path"
+context Toolchain
+aggregate Adapters
+type infrastructure
+status agreed
+
+construct:
+  handler at adapters/redis/src/index.ts
+  touches adapters/redis/**
+  touches feat.config.json
+  touches feat.integration.config.json
+  needs SPEC-FPX-001
+  needs SPEC-ADPRDS-001
+  A new option `proxy`: `{ api, upstream, name?, metrics? }` (SPEC-FPX-001's; `name` defaults to "redis"; no
+  `container`, so BrokerLoss is never in this catalog). With it, add `Connection: { Timeout: ["reset"],
+  ConnectionReset: ["reset"], Partition: ["reset"] }` to the fault catalog; without it the catalog stays empty.
+  The proxy is opened at setup (one per namespace, `feat-<ns>-<name>`), and its listen address is what the consumer's
+  system is pointed at. fault() with Connection delegates to the shared fault-proxy library; any other operation is
+  FAULT_UNSUPPORTED naming the catalog. reset() calls the library's disarm, then UNLINKs as before. The adapter's own
+  client never uses the proxy. `@mmmnt/feat-fault-proxy` becomes a dependency of the package.
+
+enforce:
+  rejects FAULT_UNSUPPORTED when a Connection fault is armed with a count it does not declare (only until reset), when it is armed without options.proxy, or when the operation is not Connection
+  a fault on one namespace's proxy never reaches another namespace's system
+  the adapter's observation is on a connection the proxy does not carry
+  reset removes every toxic and re-enables the proxy
+
+contract:
+  input ObserveInput
+  response ObserveResult
+  error ObserveError
+
+scenario "a partition on the system's path refuses its write and leaves the observation intact":
+  when: ObserveRedisTransport { script: "setup:a start:a fault:a:Connection.Partition set:a:k1:v settle:a stop:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a start:a fault:a:Connection.Partition set:a!TRANSPORT_FAILURE settle:a=true stop:a=0", last: absent }
+    filesystem has []
+
+scenario "a connection reset on the system's path refuses its write the same way":
+  when: ObserveRedisTransport { script: "setup:a start:a fault:a:Connection.ConnectionReset set:a:k1:v settle:a stop:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a start:a fault:a:Connection.ConnectionReset set:a!TRANSPORT_FAILURE settle:a=true stop:a=0", last: absent }
+    filesystem has []
+
+scenario "a timeout on the system's path surfaces as a transport failure after the client's deadline":
+  when: ObserveRedisTransport { script: "setup:a start:a fault:a:Connection.Timeout set:a:k1:v settle:a stop:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a start:a fault:a:Connection.Timeout set:a!TRANSPORT_FAILURE settle:a=true stop:a=0", last: absent }
+    filesystem has []
+
+scenario "under a fault the instrument still reads the namespace's state":
+  when: ObserveRedisTransport { script: "setup:a set:a:k0:v fault:a:Connection.Partition read:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a set:a fault:a:Connection.Partition read:a=1", last: absent }
+    filesystem has []
+
+scenario "a fault on one namespace's path leaves another namespace's system alone":
+  when: ObserveRedisTransport { script: "setup:a setup:b start:a start:b fault:a:Connection.Partition set:a:k1:v set:b:k1:v stop:a stop:b" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a setup:b start:a start:b fault:a:Connection.Partition set:a!TRANSPORT_FAILURE set:b stop:a=0 stop:b=1", last: "INSERT:k1" }
+    filesystem has []
+
+scenario "reset heals the path, so the same write is then captured":
+  when: ObserveRedisTransport { script: "setup:a fault:a:Connection.Partition reset:a start:a set:a:k1:v settle:a stop:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a fault:a:Connection.Partition reset:a start:a set:a settle:a=true stop:a=1", last: "INSERT:k1" }
+    filesystem has []
+
+scenario "the proxy reports no activation, so firedFaults is not offered":
+  when: ObserveRedisTransport { script: "setup:a fault:a:Connection.Partition fired:a" }
+  predict success:
+    response OK ObserveResult { trace: "setup:a fault:a:Connection.Partition fired:a=unobserved", last: absent }
+    filesystem has []
+
+scenario outline "a transport fault that the proxy cannot scope to one call is refused":
+  when: ObserveRedisTransport { script: <script> }
+  predict rejection FAULT_UNSUPPORTED:
+    response ERR ObserveError { code: "FAULT_UNSUPPORTED", detail: matching <detail> }
+    filesystem has []
+  examples:
+    | script                                        | detail  |
+    | "setup:a fault:a:Connection.Timeout:once"     | "once"  |
+    | "setup:a fault:a:Connection.Partition:times2" | "times" |
+
+scenario "an operation other than Connection is refused, naming the catalog":
+  when: ObserveRedisTransport { script: "setup:a fault:a:Set.READONLY" }
+  predict rejection FAULT_UNSUPPORTED:
+    response ERR ObserveError { code: "FAULT_UNSUPPORTED", detail: matching "Set\\.READONLY.*Connection\\.Partition" }
+    filesystem has []
+
+scenario "without options.proxy a Connection fault is refused, because the catalog is empty":
+  when: ObserveRedisTransport { script: "noproxy setup:a fault:a:Connection.Partition" }
+  predict rejection FAULT_UNSUPPORTED:
+    response ERR ObserveError { code: "FAULT_UNSUPPORTED", detail: matching "Connection\\.Partition" }
+    filesystem has []

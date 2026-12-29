@@ -323,6 +323,9 @@ importers:
       '@mmmnt/feat-adapter-stdio-jsonrpc':
         specifier: workspace:^
         version: link:../stdio-jsonrpc
+      '@mmmnt/feat-fault-proxy':
+        specifier: workspace:^
+        version: link:../fault-proxy
       '@mmmnt/feat-types':
         specifier: workspace:^
         version: link:../../packages/feat-types

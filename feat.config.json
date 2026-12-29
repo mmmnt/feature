@@ -138,6 +138,10 @@
         "module": "adapters/redis/fixtures/probe.mjs",
         "export": "observe"
       },
+      "ObserveRedisTransport": {
+        "module": "adapters/redis/fixtures/probe.mjs",
+        "export": "observeTransport"
+      },
       "ObserveNeo4j": {
         "module": "adapters/neo4j/fixtures/probe.mjs",
         "export": "observe"
@@ -261,6 +265,7 @@
       "adapters/kurrent/transport.feat",
       "adapters/neo4j/transport.feat",
       "adapters/neo4j/write-fault.feat",
+      "adapters/redis/transport.feat",
       "adapters/kafka/broker-loss.feat",
       "adapters/kurrent/broker-loss.feat"
     ]

@@ -14,8 +14,13 @@ SPEC-ADPRDS-001, agreed in advance by founder ruling a78f0662 (HELD-78, "Build t
 - **settle.** Redis executes one command at a time; a command the system has had answered is applied before the
   instrument's next read. So settle is true with a window open and false without one. It cannot see a write the
   system has not sent yet (an asynchronous projection), which is the harness's settle budget's business.
-- **Faults.** None. Every Redis-level fault (CONFIG, ACL, CLIENT PAUSE, maxmemory) is server-wide and would fault every
-  other namespace's run on a shared server. The catalog is empty; any arm is FAULT_UNSUPPORTED.
+- **Faults.** No Redis-level fault (CONFIG, ACL, CLIENT PAUSE, maxmemory): each is server-wide and would fault every
+  other namespace's run on a shared server. Without `options.proxy` the catalog is empty. With it (SPEC-ADPRDS-003,
+  founder 2026-12-17, "all questions agreed", flmnt decision 7ca718a9-4f22-505c-91db-de75aaad2776), Connection
+  Timeout, ConnectionReset and Partition, until reset only, are toxics on the namespace's own Toxiproxy proxy
+  (`feat-<ns>-redis`, SPEC-FPX-001), which only that namespace's system dials. No BrokerLoss (stopping the shared server
+  faults every namespace); no counts (the proxy reports bytes, not calls); TLS passes through, so the consumer's
+  certificate names the proxy host. The instrument never uses the proxy.
 - **Credentials from files.** url/urlEnv/urlFile, auth `{ username?, password }` (variable names) or
   `{ user, passwordFile }`, `tlsCAFile` with rediss://. Files are read at setup before any connection, one trailing
   LF/CRLF removed (the CA file as is). The password is passed to the client apart from the URL, and a URL carrying
