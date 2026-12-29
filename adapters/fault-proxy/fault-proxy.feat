@@ -93,6 +93,17 @@ feat 1.0
 #                                    least forMs passed since that arm resolved, early otherwise
 #   (amendment EXT-19) wait:<ms>     a fixed wait, used only to prove an absence (a cancelled heal never fires),
 #                                    the one bound owner ruling 15 admits
+#
+# AMENDMENT (ADR-0023 amendment "Timed faults count from the trigger's answer"; requested by flmnt decision
+# e980a9f5-a6e0-515c-882b-ed02df4ff6ef, verbatim "Re-anchor `for` (Recommended)"; agreed by the founder 2026-12-29 on
+# drafts/timed-fault-reanchor/RULINGS.md, flmnt decision 8d0d7813-a3c7-5ff7-903a-d8807a14fc09, verbatim Q1 "(a) Harness
+# heals (Recommended)", Q2 "(a) Re-anchor everywhere (Recommended)", Q3 to Q5 "Agreed on all (Recommended)").
+# Replaces the EXT-19 amendment above (and nothing else changes): the harness heals a timed fault forMs after the
+# trigger answered, by the adapter's heal(), which calls this library's disarm() (Q1 (a)). The library keeps no timer:
+# arm(fault, detail?) only, every fault holds until disarm(), and the { forMs } option, the pending heal and its
+# cancellation are gone. disarm() stays proxy-wide, which FAULT_OVERLAP (SPEC-RT-003) makes safe for a heal. The probe's
+# `:for<ms>` arm suffix and its `healed` and `wait` steps are removed. The two timed scenarios become arm, send,
+# disarm, send; the cancelled-heal scenario and "broker loss takes no duration" go.
 
 spec SPEC-FPX-001 "Fault-proxy library: transport faults for the product adapters"
 context Toolchain
@@ -108,7 +119,7 @@ construct:
   Package @mmmnt/feat-fault-proxy, dependency toxiproxy-node-client (approved as a new
   dependency of this package, ruling c7af7871). Export
   createFaultProxy({ api, product, upstream, namespace, container?, metrics? }) returning
-  { catalog, open(), arm(fault, detail?, { forMs }?), disarm(), armed(), traffic(), close() }.
+  { catalog, open(), arm(fault, detail?), disarm(), armed(), traffic(), close() }.
   `catalog` is ["Timeout", "ConnectionReset", "Partition", "BrokerLoss"], the last only when
   `container` is given. open(): get or create `feat-<ns>-<product>` (listen ":0" -> the address
   Toxiproxy reports, upstream as given), idempotent; PROXY_UNREACHABLE when the API does not
@@ -120,8 +131,8 @@ construct:
   POST /reset. traffic(): with `metrics` set to the Toxiproxy /metrics URL (the server runs with
   -proxy-metrics) the byte counters of this proxy since the last arm, else "unobserved". Toxiproxy adds a
   connection's bytes when the connection closes, so traffic() counts the connections closed since the last arm.
-  Counts are not the library's business: every fault holds until disarm, or, armed with forMs, until the library
-  heals it by its own disarm after forMs (EXT-19); disarm() and close() cancel a pending heal. An adapter declares
+  Counts are not the library's business: every fault holds until disarm, a timed fault included, which its adapter
+  heals by disarm() when the harness calls the adapter's heal(). An adapter declares
   Timeout, ConnectionReset and Partition as ["reset", "for"] and BrokerLoss as ["reset"], and the harness refuses
   once or times n (SPEC-RT-003 as amended). BrokerLoss is exclusive: SPEC-RT-005 runs the files that arm it
   in a serial pass.
@@ -129,9 +140,8 @@ construct:
 enforce:
   rejects PROXY_UNREACHABLE when the Toxiproxy API does not answer
   rejects PROXY_NOT_OPEN when a fault is armed before the namespace's proxy is opened
-  rejects FAULT_UNSUPPORTED when the fault is not in the catalog, or BrokerLoss is armed with forMs
-  heal a fault armed with forMs by this proxy's own disarm once that much wall time has passed since the arm resolved
-  cancel a pending heal on disarm and on close
+  rejects FAULT_UNSUPPORTED when the fault is not in the catalog
+  hold every fault until disarm, keeping no timer of its own
   rejects CONTAINER_NOT_FOUND when BrokerLoss names a container the runtime does not know
   rejects CONTAINER_RUNTIME_UNAVAILABLE when the container runtime cannot be run
   one proxy per namespace and product, so a fault never reaches another namespace
@@ -288,26 +298,14 @@ scenario outline "a fault outside the catalog is refused":
     | "open:a arm:a:Latency"     | "Latency"   |
     | "open:a arm:a:DiskFull"    | "DiskFull"  |
 
-scenario "a timed partition refuses connections and accepts them again once its duration has passed (EXT-19)":
-  when: ProbeFaultProxy { script: "open:a arm:a:Partition:for1500 send:a:hello healed:a send:a:hello enabled:a toxics:a" }
+scenario "a partition refuses connections until disarm, and the path then accepts them":
+  when: ProbeFaultProxy { script: "open:a arm:a:Partition send:a:hello disarm:a send:a:hello enabled:a toxics:a" }
   predict success:
-    response OK ProbeResult { trace: "open:a arm:a send:a=refused healed:a=after send:a=echo enabled:a=true toxics:a=0", upstreamSaw: 1 }
+    response OK ProbeResult { trace: "open:a arm:a send:a=refused disarm:a send:a=echo enabled:a=true toxics:a=0", upstreamSaw: 1 }
     filesystem has []
 
-scenario "a timed downstream timeout hides the answer and then lets the path flow":
-  when: ProbeFaultProxy { script: "open:a arm:a:Timeout:downstream:for1500 send:a:hello healed:a send:a:again" }
+scenario "a downstream timeout hides the answer until disarm, and the path then flows":
+  when: ProbeFaultProxy { script: "open:a arm:a:Timeout:downstream send:a:hello disarm:a send:a:again" }
   predict success:
-    response OK ProbeResult { trace: "open:a arm:a send:a=timeout healed:a=after send:a=echo", upstreamSaw: 2 }
-    filesystem has []
-
-scenario "disarm before the duration cancels the heal, so a later arm holds":
-  when: ProbeFaultProxy { script: "open:a arm:a:Partition:for300 disarm:a arm:a:Partition wait:900 enabled:a" }
-  predict success:
-    response OK ProbeResult { trace: "open:a arm:a disarm:a arm:a wait:900 enabled:a=false", upstreamSaw: 0 }
-    filesystem has []
-
-scenario "broker loss takes no duration":
-  when: ProbeFaultProxy { script: "open:a arm:a:BrokerLoss:for500" }
-  predict rejection FAULT_UNSUPPORTED:
-    response ERR ProbeError { code: "FAULT_UNSUPPORTED", detail: matching "BrokerLoss" }
+    response OK ProbeResult { trace: "open:a arm:a send:a=timeout disarm:a send:a=echo", upstreamSaw: 2 }
     filesystem has []

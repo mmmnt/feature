@@ -280,8 +280,6 @@ export async function probe(input) {
     const listen = lib(ns).listen;
     return listen.slice(listen.lastIndexOf(":") + 1);
   };
-  // Per namespace: when its last timed arm resolved and for how long (EXT-19), for `healed`.
-  const timed = new Map();
   const trace = [];
   let lastIsOpen = false;
   try {
@@ -323,16 +321,12 @@ export async function probe(input) {
           break;
         }
         case "arm": {
-          // arm:<ns>:<Fault>[:<stream or mode>][:for<ms>] (amendment EXT-19: a trailing for<ms> arms with forMs)
-          const rest = step.split(":").slice(3);
-          const timedPart = rest.length > 0 && /^for[0-9]+$/.test(rest[rest.length - 1]) ? rest.pop() : undefined;
-          const forMs = timedPart === undefined ? undefined : Number(timedPart.slice(3));
-          const where = rest[0];
+          // arm:<ns>:<Fault>[:<stream or mode>]
+          const where = step.split(":")[3];
           const detail = {};
           if (b === "BrokerLoss") detail.mode = where ?? "pause";
           else if (where !== undefined) detail.stream = where;
-          await lib(a).lib.arm(b, detail, forMs === undefined ? undefined : { forMs });
-          if (forMs !== undefined) timed.set(a, { at: performance.now(), forMs });
+          await lib(a).lib.arm(b, detail);
           if (b === "Timeout") timeouts.set(a, (timeouts.get(a) ?? new Set()).add(where ?? "downstream"));
           trace.push(`arm:${a}`);
           break;
@@ -340,26 +334,8 @@ export async function probe(input) {
         case "disarm":
           await lib(a).lib.disarm();
           timeouts.delete(a);
-          timed.delete(a);
           trace.push(`disarm:${a}`);
           break;
-        case "healed": {
-          // (amendment EXT-19) Waits, with no bound of its own, until the library reports nothing armed: its own heal.
-          // A heal that never comes fails the scenario at the test's timeout, never as a pass.
-          const l = lib(a).lib;
-          while (l.armed().length > 0) await new Promise((r) => setTimeout(r, 10));
-          const t = timed.get(a);
-          timed.delete(a);
-          timeouts.delete(a);
-          trace.push(`healed:${a}=${t !== undefined && performance.now() - t.at >= t.forMs ? "after" : "early"}`);
-          break;
-        }
-        case "wait": {
-          // (amendment EXT-19) A fixed wait, only to prove an absence: a cancelled heal never fires.
-          await new Promise((r) => setTimeout(r, Number(a)));
-          trace.push(`wait:${a}`);
-          break;
-        }
         case "armed":
           trace.push(`armed:${a}=${lib(a).lib.armed().join(",")}`);
           break;

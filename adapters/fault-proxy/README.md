@@ -76,11 +76,11 @@ Creates the handle; no network until `open()`.
 | --- | --- |
 | `catalog` | `["Timeout", "ConnectionReset", "Partition"]`, plus `"BrokerLoss"` with `container`. |
 | `open()` | Gets or creates the proxy (`listen: ":0"`, Toxiproxy picks the port) and returns `{ name, listen, upstream }`. Idempotent. |
-| `arm(fault, detail?, { forMs }?)` | Arms a fault by name (a plain string). With `forMs`, the library heals it by its own `disarm()` once that many milliseconds of wall time have passed since `arm()` resolved. |
-| `disarm()` | Cancels a pending heal, removes this proxy's toxics, re-enables it, and unpauses or starts a container this handle paused or stopped. Never calls Toxiproxy's global reset. |
+| `arm(fault, detail?)` | Arms a fault by name (a plain string). It holds until `disarm()`. |
+| `disarm()` | Removes this proxy's toxics, re-enables it, and unpauses or starts a container this handle paused or stopped. Never calls Toxiproxy's global reset. |
 | `armed()` | The faults armed now, in arming order. |
 | `traffic()` | `{ received, sent }` bytes of the connections through the proxy that closed since the last `arm()`, or `"unobserved"` without `metrics`. |
-| `close()` | Cancels a pending heal, disarms, then removes the proxy. A no-op if never opened. |
+| `close()` | Disarms, then removes the proxy. A no-op if never opened. |
 
 ### Faults
 
@@ -95,7 +95,7 @@ Creates the handle; no network until `open()`.
 
 Faults stack until `disarm()`; arming the same fault again replaces it. The library has no count: a byte stream cannot honor "once" or "times n", so adapters declare each `Connection` fault as until-reset and the harness refuses `once` and `times n` with `FAULT_UNSUPPORTED`. `BrokerLoss` is shared fate (pausing a container hits every namespace that uses it), so a spec file that arms it runs in the runner's serial pass.
 
-A timed fault (`fault … for <n>ms`, EXT-19) is armed with `{ forMs }` and healed by the library: it schedules this proxy's `disarm()` `forMs` after the arm resolved, on an unref'd timer, and `disarm()` or `close()` before then cancels it. `armed()` is empty once the fault has healed. Because `disarm()` is proxy-wide, a heal ends every fault of the proxy; the harness refuses a timed fault beside another fault on the same operation (`FAULT_OVERLAP`), so nothing else is armed then. Adapters declare `Timeout`, `ConnectionReset` and `Partition` as `["reset", "for"]`. `BrokerLoss` takes no duration: `arm("BrokerLoss", _, { forMs })` is `FAULT_UNSUPPORTED`.
+A timed fault (`fault … for <n>ms`, ADR-0023 amendment "Timed faults count from the trigger's answer") is armed like any other and held with no deadline. The library keeps no timer: the harness calls the adapter's `heal()` `forMs` after the trigger answered, and the adapter heals by `disarm()`. Because `disarm()` is proxy-wide, a heal ends every fault of the proxy; the harness refuses a timed fault beside another fault on the same operation (`FAULT_OVERLAP`), so nothing else is armed then. Adapters declare `Timeout`, `ConnectionReset` and `Partition` as `["reset", "for"]`, and `BrokerLoss` as `["reset"]`.
 
 `traffic()` counts bytes that crossed the proxy, which is evidence of exposure, not of consumption. An adapter with only this reports its fault evidence as `unobserved`.
 
@@ -109,7 +109,7 @@ Every refusal is a `FaultProxyError` with `code` and `detail`; the message is `<
 | --- | --- |
 | `PROXY_UNREACHABLE` | The Toxiproxy API or the `metrics` URL did not answer. |
 | `PROXY_NOT_OPEN` | `arm()` or `disarm()` before `open()`. |
-| `FAULT_UNSUPPORTED` | The fault is not in `catalog` (including `BrokerLoss` without `container`), or `BrokerLoss` is armed with `forMs`. |
+| `FAULT_UNSUPPORTED` | The fault is not in `catalog` (including `BrokerLoss` without `container`). |
 | `CONTAINER_NOT_FOUND` | `BrokerLoss` names a container the runtime does not know. |
 | `CONTAINER_RUNTIME_UNAVAILABLE` | The runtime CLI cannot be run, or `inspect`, `pause`, `stop`, `unpause` or `start` failed. |
 
@@ -120,7 +120,7 @@ A Toxiproxy error status the library does not translate is rethrown as it came.
 1. In `setup()`, build the proxy from the adapter's `options.proxy` and the runner's namespace, then `open()`.
 2. Make the `listen` address available so the host can point the system under test at it.
 3. Declare the `Connection` catalog. Taking it from the library keeps the two from drifting, as the Kafka and Kurrent adapters do. The Kurrent adapter declares a duration where the library can heal one: `catalog.Connection = Object.fromEntries(proxy.catalog.map((f) => [f, f === "BrokerLoss" ? ["reset"] : ["reset", "for"]]))`; the Kafka adapter declares every fault `["reset"]` only. The DynamoDB, KMS and Neo4j adapters declare their own list of `Connection` faults instead, so theirs can drift from the library's (Neo4j's declares `for` too).
-4. `arm(fault, detail, { forMs })` when the harness arms one (`forMs` only for a timed fault), `disarm()` on reset, `close()` at teardown.
+4. `arm(fault, detail)` when the harness arms one, a timed fault included; `disarm()` on reset and on the harness's `heal()` of a timed fault; `close()` at teardown.
 
 ## See also
 
