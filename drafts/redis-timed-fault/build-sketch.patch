@@ -1,0 +1,94 @@
+diff --git a/adapters/redis/fixtures/probe.mjs b/adapters/redis/fixtures/probe.mjs
+index 34b5aab..44c444e 100644
+--- a/adapters/redis/fixtures/probe.mjs
++++ b/adapters/redis/fixtures/probe.mjs
+@@ -420,6 +420,8 @@ async function run(input, mode) {
+   const write = async (args) => (await sys()).sendCommand(args);
+ 
+   const trace = [];
++  const timedArms = new Map();
++  const heals = new Map();
+   const body = {};
+   let last;
+   let lastPeek;
+@@ -560,10 +562,27 @@ async function run(input, mode) {
+         }
+         case "fault": {
+           const [operation, fault] = a.split(".");
+-          // SPEC-ADPRDS-003: an optional count, `once` or `times<n>`; none is until reset.
+-          const times = b === undefined ? "reset" : b === "once" ? 1 : Number(b.replace("times", ""));
+-          await adapter(l).fault({ operation, fault, times });
+-          trace.push(`fault:${l}:${a}`);
++          // SPEC-ADPRDS-003: an optional count, `once`, `times<n>` or (amendment) `for<ms>`; none is until reset.
++          const forMs = b !== undefined && /^for[0-9]+$/.test(b) ? Number(b.slice(3)) : undefined;
++          const times = b === undefined || forMs !== undefined ? "reset" : b === "once" ? 1 : Number(b.replace("times", ""));
++          const arm = { operation, fault, times, ...(forMs !== undefined ? { forMs } : {}) };
++          await adapter(l).fault(arm);
++          if (forMs !== undefined) timedArms.set(l, { arm, forMs });
++          trace.push(`fault:${l}:${a}${forMs !== undefined ? `:for${forMs}` : ""}`);
++          break;
++        }
++        case "answer": {
++          const t = timedArms.get(l);
++          if (t === undefined) throw new Error(`answer:${l} has no timed fault to heal`);
++          heals.set(l, new Promise((resolve, reject) => setTimeout(() => adapter(l).heal(t.arm).then(resolve, reject), t.forMs)));
++          trace.push(`answer:${l}`);
++          break;
++        }
++        case "healed": {
++          const heal = heals.get(l);
++          if (heal === undefined) throw new Error(`healed:${l} follows no answer step`);
++          await heal;
++          trace.push(`healed:${l}`);
+           break;
+         }
+         case "fired": {
+diff --git a/adapters/redis/src/index.ts b/adapters/redis/src/index.ts
+index d301ead..2b3f929 100644
+--- a/adapters/redis/src/index.ts
++++ b/adapters/redis/src/index.ts
+@@ -218,7 +218,7 @@ class RedisAdapter implements FeatServiceAdapter {
+     this.key = config.key ?? "redis";
+     this.registry = config.registry;
+ 
+-    const catalog: Record<string, Record<string, readonly ("once" | "times" | "reset")[]>> = {};
++    const catalog: Record<string, Record<string, readonly ("once" | "times" | "reset" | "for")[]>> = {};
+     const proxy = this.options.proxy;
+     if (proxy !== undefined) {
+       this.proxy = createFaultProxy({
+@@ -228,7 +228,7 @@ class RedisAdapter implements FeatServiceAdapter {
+         namespace: ns,
+         ...(proxy.metrics !== undefined ? { metrics: proxy.metrics } : {}),
+       });
+-      catalog.Connection = Object.fromEntries(CONNECTION_FAULTS.map((f) => [f, ["reset" as const]]));
++      catalog.Connection = Object.fromEntries(CONNECTION_FAULTS.map((f) => [f, ["reset", "for"] as const]));
+     }
+     this.faults = catalog;
+   }
+@@ -530,6 +530,14 @@ class RedisAdapter implements FeatServiceAdapter {
+ 
+   // ── faults ────────────────────────────────────────────────────────────────
+ 
++  async heal(arm: FaultArm): Promise<void> {
++    const entry = (this.faults[arm.operation] as Record<string, readonly string[]> | undefined)?.[arm.fault];
++    if (arm.operation !== "Connection" || entry === undefined || !entry.includes("for")) {
++      throw new RedisAdapterError("FAULT_UNSUPPORTED", `the fault '${arm.operation}.${arm.fault}' declares no for, so it has no heal`);
++    }
++    await this.proxy!.disarm();
++  }
++
+   async fault(arm: FaultArm): Promise<void> {
+     const where = `${arm.operation}.${arm.fault}`;
+     const entry = (this.faults[arm.operation] as Record<string, readonly string[]> | undefined)?.[arm.fault];
+@@ -538,9 +546,9 @@ class RedisAdapter implements FeatServiceAdapter {
+     }
+     if (arm.times !== "reset") {
+       const asked = arm.times === 1 ? "once" : `times ${arm.times}`;
+-      throw new RedisAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' declares only until reset, not ${asked}`);
++      throw new RedisAdapterError("FAULT_UNSUPPORTED", `the fault '${where}' declares only until reset and for, not ${asked}`);
+     }
+-    await this.proxy!.arm(arm.fault);
++    await this.proxy!.arm(arm.fault, {});
+   }
+ 
+   private describeCatalog(): string {
