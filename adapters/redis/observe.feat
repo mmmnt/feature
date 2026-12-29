@@ -12,6 +12,15 @@ feat 1.0
 # key cannot be predicted. Every record the adapter reports, diff and state alike, now carries its key inside the payload
 # as well: payload { key, kind, value }, key without the namespace prefix; the record-level key stays.
 #
+# Amended 2026-12-17, requested by flmnt (EXT-15, its issue #324; opened on the established path by flmnt
+# ruling a5634942), agreed by the founder 2026-12-17, "all questions agreed" (flmnt decision
+# 7ca718a9-4f22-505c-91db-de75aaad2776; R1 (a), R2 (a), R3 (a)): the fault catalog is empty only without the new option `proxy`. With
+# it the adapter offers Connection faults on the system's path (SPEC-ADPRDS-003, transport.feat beside this file). The reason
+# the catalog was empty stands, and the amendment keeps it: a server-wide setting would fault every namespace, so none
+# is used; a fault is a toxic on the namespace's own proxy, which only that namespace's system dials. What changes here:
+# the construct's catalog sentence and option list, the FAULT_UNSUPPORTED enforce line, and the name of the scenario
+# that proves the refusal (its when and its prediction are unchanged: ObserveRedis never sets `proxy`).
+#
 # Driven through adapters/redis/fixtures/probe.mjs (part of the build, inside touches, not shipped) against a Redis
 # container the TEST starts (redis 7.4.12 pinned by digest, `requirepass` set from the environment inside the
 # container, never an argument; an ACL user `spaced` whose password starts with a space and has one inside).
@@ -62,12 +71,14 @@ construct:
   touches feat.config.json
   touches feat.integration.config.json
   needs SPEC-RT-002
-  Declare `observes = { diff: "snapshot", state: true }` and an empty fault catalog: Redis has no fault an adapter can
-  arm for one namespace alone (a server-wide setting would fault every other namespace's run).
+  Declare `observes = { diff: "snapshot", state: true }` and a fault catalog that is empty unless `options.proxy` is
+  set: Redis has no server setting an adapter can arm for one namespace alone (it would fault every other namespace's
+  run), so none is used; with `proxy`, the catalog holds the Connection faults of SPEC-ADPRDS-003, armed on the
+  namespace's own proxy, which only that namespace's system dials.
   Options: `url` (redis:// or rediss://, never carrying credentials), `urlEnv` (a variable's name), `urlFile` (a path),
   `auth` (either `{ username?, password }` variable names or `{ user, passwordFile }`; the file form always names its
   user, `default` for a requirepass server), `tlsCAFile` (a PEM file, only with rediss://, against which the server's
-  certificate is verified).
+  certificate is verified), `proxy` (SPEC-ADPRDS-003).
   Namespace: received from the runner (SPEC-RT-006) as the config's top-level `namespace`. Every key the system writes
   for the namespace starts with `<ns>:`; the prefix is never reported.
   startCapture(): SCAN the keys matching `<ns>:*` and read each by its type. peekCapture()/stopCapture(): read again and
@@ -95,7 +106,7 @@ enforce:
   rejects KIND_UNSUPPORTED when a namespaced key holds a type the adapter does not read
   rejects SEED_INVALID when a seed record's type is no kind, or its key is not a non-empty string
   rejects SEED_VALUE_UNSTORABLE when a seed record's value does not fit its kind (SPEC-ADPRDS-002)
-  rejects FAULT_UNSUPPORTED when any fault is armed (the catalog is empty)
+  rejects FAULT_UNSUPPORTED when any fault is armed without options.proxy (the catalog is then empty); with it, SPEC-ADPRDS-003 states the catalog
   rejects OPTIONS_INVALID when urlFile is given with another url source, auth mixes its two forms, the file form names no user, the url carries credentials, or tlsCAFile is given without rediss://
   a rediss:// connection verifies the server's certificate against tlsCAFile, and one signed by another CA does not connect
   rejects CREDENTIAL_FILE_UNREADABLE when a file the options name is missing, a directory, unreadable or empty
@@ -243,7 +254,7 @@ scenario "reset removes every key of the namespace and nothing else":
     response OK ObserveResult { trace: "setup:a setup:b seed:a seed:a seed:b reset:a count:a=0 count:b=1", last: absent, payloads: absent, peekEqualsStop: absent, read: absent, readPayloads: absent, readVia: absent }
     filesystem has []
 
-scenario "any fault is refused, because the catalog is empty":
+scenario "without options.proxy any fault is refused, because the catalog is empty":
   when: ObserveRedis { script: "setup:a fault:a:Connection.Timeout" }
   predict rejection FAULT_UNSUPPORTED:
     response ERR ObserveError { code: "FAULT_UNSUPPORTED", detail: matching "Connection.Timeout" }

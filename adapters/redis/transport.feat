@@ -1,6 +1,8 @@
 feat 1.0
 
-# SPEC-ADPRDS-003 — Redis adapter: transport faults on the system's path. DRAFT, not agreed.
+# SPEC-ADPRDS-003 — Redis adapter: transport faults on the system's path. Agreed by the founder 2026-12-17,
+# "all questions agreed" (flmnt decision 7ca718a9-4f22-505c-91db-de75aaad2776): R1 (a) Connection faults until reset
+# only, R2 (a) no BrokerLoss, R3 (a) no TLS-through-proxy scenario (the consumer's certificate names the proxy host).
 #
 # Requested by flmnt (EXT-15, its issue #324): a spec must arm a real cache failure at the integration tier, as
 # FLMNT-SPEC-HLT-001's silent-cache scenario and FLMNT-SPEC-SRV-005's silent-cache file need (flmnt rulings 981f4bba
@@ -10,8 +12,7 @@ feat 1.0
 # Why this answers SPEC-ADPRDS-001's reason for an empty catalog ("a server-wide setting would fault every other
 # namespace's run"): the fault is not a server setting. SPEC-FPX-001 opens one Toxiproxy proxy per namespace and
 # product, `feat-<ns>-redis`, and only the system of that namespace is pointed at it, so a toxic on it reaches that
-# namespace's system alone. SPEC-ADPRDS-001 is amended in the same draft (drafts/redis-transport-faults/adapters/redis/
-# observe.feat): the catalog is empty without `options.proxy`, and holds Connection with it.
+# namespace's system alone. SPEC-ADPRDS-001 is amended with it (observe.feat): the catalog is empty without `options.proxy`, and holds Connection with it.
 #
 # Integration tier only, like every transport.feat: the spec tier's config excludes this file (feat.config.json
 # specs.exclude gains adapters/redis/transport.feat), because the toolchain tier has no Toxiproxy.
@@ -40,7 +41,7 @@ spec SPEC-ADPRDS-003 "Redis adapter: transport faults on the system's path"
 context Toolchain
 aggregate Adapters
 type infrastructure
-status draft
+status agreed
 
 construct:
   handler at adapters/redis/src/index.ts

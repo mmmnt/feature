@@ -40,6 +40,7 @@ The project also needs `@mmmnt/feature` and a Redis server the run can reach.
 | `options.auth` | object | Optional. Either `{ username?, password }`, where both are **names of environment variables** (omit `username` for the `default` user), or `{ user, passwordFile }`, where `user` is the ACL user name itself (`default` for a `requirepass` server) and `passwordFile` a path. Never both forms. |
 | `options.tlsCAFile` | string | Path of a PEM file of the CA the server's certificate is verified against. Only with a `rediss://` URL. |
 | `options.seedTransform` | object | Optional. `{ host: { command: [...], cwd?, env? } }`: a spec host that transforms seeds before they are written (see below). |
+| `options.proxy` | object | Optional. `{ api, upstream, name?, metrics? }`: a Toxiproxy in front of the system's path for `Connection` faults (see Reset and faults). `api` is the Toxiproxy API URL, `upstream` the server's `host:port` as Toxiproxy reaches it, `name` the product label of the proxy name `feat-<ns>-<name>` (default `redis`), `metrics` Toxiproxy's `/metrics` URL. |
 
 Give one URL source. `urlFile` with `url` or `urlEnv` is `OPTIONS_INVALID`; with `url` and `urlEnv` both set and no
 `urlFile`, `url` is used.
@@ -141,9 +142,27 @@ captures and reads is what is stored.
 
 ## Reset and faults
 
-`reset()` unlinks every key of the namespace and closes the window. The fault catalog is empty: every Redis-level fault
-(CONFIG, ACL, CLIENT PAUSE, maxmemory) is server-wide and would fault every other namespace's run on a shared server, so
-any `fault cache ...` line is `FAULT_UNSUPPORTED`.
+`reset()` removes every toxic and re-enables the namespace's proxy (with `options.proxy`), then unlinks every key of the
+namespace and closes the window.
+
+No Redis-level fault is used: every one (CONFIG, ACL, CLIENT PAUSE, maxmemory) is server-wide and would fault every
+other namespace's run on a shared server. Without `options.proxy` the catalog is empty and any `fault cache ...` line is
+`FAULT_UNSUPPORTED`.
+
+With `options.proxy` (SPEC-ADPRDS-003), `setup()` opens one Toxiproxy proxy for the namespace, `feat-<ns>-redis`, through
+`@mmmnt/feat-fault-proxy`, and the catalog holds `Connection` `Timeout`, `ConnectionReset` and `Partition`, until reset
+only. Point the system under test at the proxy's listen address (`proxyListen()`, or look the proxy up on the Toxiproxy
+API by name); only that namespace's system dials it, so a fault reaches no other namespace. The adapter's own client
+always connects to the server directly, so under a fault the capture, `settle()` and `read()` still work. A count
+(`once`, `times <n>`) is `FAULT_UNSUPPORTED`: the proxy reports bytes, not calls. The timed form (`for <n>ms`, EXT-19) is
+not declared either (the 2026-12-17 ruling R1 (a)), so it is `FAULT_UNSUPPORTED` at preflight. There is no `BrokerLoss`: stopping
+the shared server would fault every namespace. TLS passes through the proxy untouched, so a `rediss://` system client
+verifies the certificate against the name it dials: the server's certificate must name the proxy's host.
+
+```feat
+given:
+  fault cache Connection Partition until reset
+```
 
 ## Errors
 
@@ -158,7 +177,7 @@ any `fault cache ...` line is `FAULT_UNSUPPORTED`.
 | `KIND_UNSUPPORTED` | A namespaced key holds a type the adapter does not read. |
 | `SEED_INVALID` | A seed's type is not a kind, or its key is not a non-empty string. |
 | `SEED_VALUE_UNSTORABLE` | A seed's value does not fit its kind. |
-| `FAULT_UNSUPPORTED` | Any fault is armed. |
+| `FAULT_UNSUPPORTED` | A fault is armed without `options.proxy`; with it, an operation other than `Connection`, or a count other than until reset. |
 | `SEED_TRANSFORM_UNAVAILABLE` | At setup: the seed-transform host could not be started or did not set up. |
 | `SEED_TRANSFORM_FAILED` | The host answered an error, does not implement `transformSeed`, ended, or changed the count, order, type or key. |
 | `SEED_TRANSFORM_NONDETERMINISTIC` | The two answers differ. |

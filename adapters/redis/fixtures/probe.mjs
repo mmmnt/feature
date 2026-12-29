@@ -1,6 +1,7 @@
-// The probe behind `ObserveRedis` (SPEC-ADPRDS-001). Part of the build, inside touches, not shipped.
+// The probe behind `ObserveRedis`, `ObserveRedisSeedTransform` and `ObserveRedisTransport` (SPEC-ADPRDS-001, -002,
+// -003). Part of the build, inside touches, not shipped.
 //
-// It starts, once per process, one throwaway container and removes it on exit:
+// It starts, once per process, the throwaway containers the scenarios need and removes them on exit:
 //   feat-redis-test-db-<id>   Redis (pinned by digest), a generated throwaway `requirepass` handed to docker through the
 //                             environment and written into a config file inside the container, never an argument; the
 //                             port published on a free loopback port. An ACL user whose password starts with a space and
@@ -9,6 +10,11 @@
 //                             server certificate for 127.0.0.1 and localhost signed by a throwaway CA the probe mints
 //                             (@peculiar/x509, a dev dependency); the certificate and key reach the container through
 //                             the environment, never a mount. A second throwaway CA signs nothing the server holds.
+//   feat-redis-test-tox-<id>  Toxiproxy (pinned image), API and control port published (SPEC-ADPRDS-003)
+//   feat-redis-test-peer-<id> shares the Toxiproxy network namespace: the system's client (peer-agent.cjs). A client
+//                             of a proxied path must run there: Docker Desktop's host proxy accepts a connection the
+//                             proxy refused and hides a TCP reset.
+//   feat-redis-test-install-<id> a one-off container that installs the pinned client for linux into .feature/redis-peer
 // Only containers this probe created, by name, are ever touched.
 import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -16,6 +22,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { webcrypto } from "node:crypto";
 // @peculiar/x509 resolves its providers through tsyringe, which needs the Reflect metadata polyfill loaded first.
 import "reflect-metadata";
@@ -23,6 +30,8 @@ import * as x509 from "@peculiar/x509";
 import { createClient } from "redis";
 import { createAdapter, RedisAdapterError } from "../src/index.ts";
 import { seedTransformOption, transformCalls } from "../../stdio-jsonrpc/fixtures/seed-host.mjs";
+import { ensurePeerInstall } from "../../fault-proxy/fixtures/peer-install.mjs";
+import { dockerAsync } from "../../fault-proxy/fixtures/docker-async.mjs";
 
 // Every container this file starts carries the pid of the run that owns it (ci-local's, passed in as
 // FEAT_CI_LOCAL_PID, else this process; scripts/test-owner.mjs adds the container it runs in), so scripts/docker-sweep.sh can remove what a killed run left.
@@ -30,6 +39,16 @@ import { OWNER } from "../../../scripts/test-owner.mjs";
 
 // redis 7.4.12, the index digest (linux/amd64 and linux/arm64).
 export const REDIS_IMAGE = "redis@sha256:2e3eb11462c4e3759e6972678dd051d150ff54b1e60714b3c33b701260172a90";
+export const TOXIPROXY_IMAGE = "ghcr.io/shopify/toxiproxy:2.12.0";
+export const NODE_IMAGE = "node:22.12.0-slim";
+export const CLIENT_VERSION = "6.3.1";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "../../..");
+const PEER_DEPS = path.join(ROOT, ".feature", "redis-peer");
+const AGENT_FILE = path.join(HERE, "peer-agent.cjs");
+const CONTROL_PORT = 19003;
+
 // An ACL user whose password starts with a space and has one inside, so a trim beyond the line ending would show.
 const SPACED = ["spaced", " spaced pass-1"];
 
@@ -69,6 +88,10 @@ function start(name, args, env) {
   hook();
   created.push(name);
   return docker(["run", "-d", ...OWNER, "--name", name, ...args], env);
+}
+
+async function hostPort(name, inner) {
+  return Number((await docker(["port", name, `${inner}/tcp`])).split("\n")[0].split(":").pop());
 }
 
 function freePort() {
@@ -129,6 +152,77 @@ function redisServer() {
     return { id, name, port, password };
   })();
   return serverPromise;
+}
+
+// The peer's client install is made when the probe loads, not inside the first case, so a cold install (npm in a
+// container) is not charged to a case's timeout; the Redis server starts meanwhile (as the Neo4j probe does).
+redisServer().catch(() => {});
+await ensurePeerInstall({
+  dir: PEER_DEPS,
+  pkg: "redis",
+  version: CLIENT_VERSION,
+  image: NODE_IMAGE,
+  name: `feat-redis-test-install-${randomBytes(4).toString("hex")}`,
+  track: (n) => {
+    hook();
+    created.push(n);
+  },
+});
+
+let proxyPromise;
+function proxyEnvironment() {
+  proxyPromise ??= (async () => {
+    const db = await redisServer();
+    const tox = `feat-redis-test-tox-${db.id}`;
+    const peer = `feat-redis-test-peer-${db.id}`;
+    await start(tox, ["--rm", "-p", "127.0.0.1:0:8474", "-p", `127.0.0.1:0:${CONTROL_PORT}`, TOXIPROXY_IMAGE, "-host=0.0.0.0", "-proxy-metrics"]);
+    await start(peer, ["--rm", `--network=container:${tox}`, "-v", `${PEER_DEPS}:/deps:ro`, "-v", `${AGENT_FILE}:/agent.cjs:ro`, NODE_IMAGE, "node", "/agent.cjs"]);
+    const [apiPort, controlPort] = await Promise.all([hostPort(tox, 8474), hostPort(tox, CONTROL_PORT)]);
+    const api = `http://127.0.0.1:${apiPort}`;
+    await until("the Toxiproxy API", async () => {
+      const r = await fetch(`${api}/version`);
+      if (!r.ok) throw new Error(String(r.status));
+    });
+    // Ready only when the agent answers a request: Docker publishes the control port before the agent listens, so a
+    // bare connect can succeed while the request is lost (as the Neo4j and Kurrent probes check).
+    await until("the peer agent", () => new Promise((resolve, reject) => {
+      const s = net.connect(controlPort, "127.0.0.1");
+      let buf = "";
+      s.on("connect", () => s.write(JSON.stringify({ port: 1, pass: "x", ns: "ready", key: "k", value: "v" }) + "\n"));
+      s.on("data", (d) => {
+        buf += d;
+        if (buf.includes("\n")) { s.destroy(); resolve(); }
+      });
+      s.on("error", reject);
+      s.on("close", () => { if (!buf.includes("\n")) reject(new Error("closed before the agent answered")); });
+    }));
+    // The proxy reaches the server at its container address on the bridge network, never through a published port:
+    // those are bound to the host's loopback, and host.docker.internal resolves only on Docker Desktop (a Linux
+    // runner's Docker has no such name). The Neo4j and Kurrent probes do the same.
+    const upstream = `${(await dockerAsync(["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", db.name])).trim()}:6379`;
+    return { tox, peer, api, controlPort, upstream };
+  })();
+  return proxyPromise;
+}
+
+/** One request to the peer agent: the system sets a key through the proxy, returns "ok" or the client's error. */
+function peerSet(env, request) {
+  return new Promise((resolve, reject) => {
+    const s = net.connect(env.controlPort, "127.0.0.1");
+    let buf = "";
+    const timer = setTimeout(() => { s.destroy(); reject(new Error("the peer agent did not answer")); }, 30_000);
+    s.on("connect", () => s.write(JSON.stringify(request) + "\n"));
+    s.on("data", (d) => {
+      buf += d;
+      if (buf.includes("\n")) {
+        clearTimeout(timer);
+        s.destroy();
+        const r = JSON.parse(buf.trim());
+        resolve(r.ok ? "ok" : { code: r.err, message: r.message });
+      }
+    });
+    s.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
 }
 
 x509.cryptoProvider.set(webcrypto);
@@ -270,6 +364,7 @@ function credentialOptions(input, db, dir, direct, tls) {
 
 export const observe = (input) => run(input, "observe");
 export const observeSeedTransform = (input) => run(input, "seedtransform");
+export const observeTransport = (input) => run(input, "transport");
 
 async function run(input, mode) {
   const db = await redisServer();
@@ -277,6 +372,14 @@ async function run(input, mode) {
   const transform = mode === "seedtransform" ? seedTransformOption(input.host, ["key"]) : undefined;
   const credentialDir = input.source !== undefined ? mkdtempSync(path.join(os.tmpdir(), "feat-redis-cred-")) : undefined;
   const tls = input.source === "tlsCAFile" || input.source === "tlsCAFileOther" ? await tlsServer() : undefined;
+  // SPEC-ADPRDS-003: Toxiproxy and the peer, every proxy a previous case left removed first.
+  const env = mode === "transport" ? await proxyEnvironment() : undefined;
+  if (env !== undefined) {
+    const all = await (await fetch(`${env.api}/proxies`)).json();
+    for (const n of Object.keys(all)) await fetch(`${env.api}/proxies/${n}`, { method: "DELETE" });
+  }
+  // SPEC-ADPRDS-003: `noproxy` makes the next adapter created without options.proxy.
+  let noproxy = false;
   const steps = input.script.trim().split(/\s+/);
   const direct = `redis://127.0.0.1:${db.port}`;
   process.env.FEAT_REDIS_TEST_URL = input.url === "unreachable" ? "redis://127.0.0.1:1" : direct;
@@ -291,6 +394,8 @@ async function run(input, mode) {
         ? credentialOptions(input, db, credentialDir, direct, tls)
         : { urlEnv: "FEAT_REDIS_TEST_URL", auth: { password: "FEAT_REDIS_TEST_PASSWORD" } };
     if (transform?.option !== undefined) options.seedTransform = transform.option;
+    if (env !== undefined && !noproxy) options.proxy = { api: env.api, upstream: env.upstream };
+    noproxy = false;
     return createAdapter({ key: "cache", namespace: nsOf(l), options });
   };
   const adapter = (l) => {
@@ -339,7 +444,7 @@ async function run(input, mode) {
     }
     async function runStep(step) {
       const [kind, l, a, b, c] = step.split(":");
-      const ns = kind === "setraw" ? undefined : nsOf(l);
+      const ns = kind === "setraw" || kind === "noproxy" ? undefined : nsOf(l);
       const k = (key) => `${ns}:${key}`;
       switch (kind) {
         case "setup":
@@ -364,10 +469,23 @@ async function run(input, mode) {
           trace.push(`seedmisfit:${l}`);
           break;
         }
-        case "set":
+        case "noproxy":
+          noproxy = true;
+          trace.push("noproxy");
+          break;
+        case "set": {
+          // SPEC-ADPRDS-003: the system writes through the namespace's proxy, from the peer; any error of its client is
+          // a transport failure.
+          if (env !== undefined) {
+            const listen = adapter(l).proxyListen();
+            const r = await peerSet(env, { port: Number(listen.slice(listen.lastIndexOf(":") + 1)), pass: db.password, ns, key: a, value: b });
+            trace.push(r === "ok" ? `set:${l}` : `set:${l}!TRANSPORT_FAILURE`);
+            break;
+          }
           await write(["SET", k(a), b]);
           trace.push(`set:${l}`);
           break;
+        }
         case "sadd":
           await write(["SADD", k(a), b]);
           trace.push(`sadd:${l}`);
@@ -426,9 +544,12 @@ async function run(input, mode) {
           const x = adapter(l);
           const rs = await x.read(a === undefined ? {} : { expect: [{ type: "*", key: { key: a } }] });
           trace.push(`read:${l}${a === undefined ? "" : `:${a}`}=${rs.length}`);
-          body.readVia = x.lastReadVia;
-          body.read = records(rs);
-          body.readPayloads = JSON.stringify(rs.map((r) => r.payload));
+          // SPEC-ADPRDS-003's answer carries the trace and last only.
+          if (mode !== "transport") {
+            body.readVia = x.lastReadVia;
+            body.read = records(rs);
+            body.readPayloads = JSON.stringify(rs.map((r) => r.payload));
+          }
           break;
         }
         case "count": {
@@ -439,8 +560,16 @@ async function run(input, mode) {
         }
         case "fault": {
           const [operation, fault] = a.split(".");
-          await adapter(l).fault({ operation, fault, times: "reset" });
+          // SPEC-ADPRDS-003: an optional count, `once` or `times<n>`; none is until reset.
+          const times = b === undefined ? "reset" : b === "once" ? 1 : Number(b.replace("times", ""));
+          await adapter(l).fault({ operation, fault, times });
           trace.push(`fault:${l}:${a}`);
+          break;
+        }
+        case "fired": {
+          const x = adapter(l);
+          const fired = typeof x.firedFaults === "function" ? JSON.stringify(await x.firedFaults()) : "unobserved";
+          trace.push(`fired:${l}=${fired}`);
           break;
         }
         // SPEC-ADPRDS-002: seeds whose values the fake transform host rewrites, plain seeds that do not fit their kind,
@@ -495,3 +624,8 @@ async function run(input, mode) {
     transform?.cleanup();
   }
 }
+
+// SPEC-ADPHND-003 (founder ruling ba21abb2, "Transport envs start at load"), as the Neo4j probe does: every one-time
+// start-up of this probe, the Redis server and the transport environment (Toxiproxy and the peer agent; the peer install
+// already runs above), runs when the module is evaluated, so none of it is charged to the first case's test timeout.
+await Promise.all([redisServer(), proxyEnvironment()]);
