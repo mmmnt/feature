@@ -865,6 +865,19 @@ class Neo4jAdapter implements FeatServiceAdapter {
 
   // ── faults ────────────────────────────────────────────────────────────────
 
+  /**
+   * Heal a timed Connection fault (ADR-0023 amendment "Timed faults count from the trigger's answer"; founder 2026-12-29,
+   * Q1 (a)): the harness calls it forMs after the trigger answered, and it disarms the proxy. disarm() is proxy-wide,
+   * which the harness's FAULT_OVERLAP refusal makes safe.
+   */
+  async heal(arm: FaultArm): Promise<void> {
+    const entry = (this.faults[arm.operation] as Record<string, readonly string[]> | undefined)?.[arm.fault];
+    if (arm.operation !== "Connection" || entry === undefined || !entry.includes("for")) {
+      throw new Neo4jAdapterError("FAULT_UNSUPPORTED", `the fault '${arm.operation}.${arm.fault}' declares no for, so it has no heal`);
+    }
+    await this.proxy!.disarm();
+  }
+
   async fault(arm: FaultArm): Promise<void> {
     const where = `${arm.operation}.${arm.fault}`;
     const entry = (this.faults[arm.operation] as Record<string, readonly string[]> | undefined)?.[arm.fault];
@@ -887,7 +900,8 @@ class Neo4jAdapter implements FeatServiceAdapter {
       return;
     }
     if (arm.operation === "Connection") {
-      await this.proxy!.arm(arm.fault, {}, arm.forMs !== undefined ? { forMs: arm.forMs } : {});
+      // A timed fault is held with no deadline: the harness heals it by heal() once the trigger has answered.
+      await this.proxy!.arm(arm.fault, {});
       return;
     }
     const property = arm.detail?.property;

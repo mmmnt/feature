@@ -65,6 +65,21 @@ feat 1.0
 # with untilReset is today. The fake host logs a timed fault as `fault <kind> for<ms> <detail JSON>`, and ArmResult
 # gains hostSawForMs. touches gains schemas/feat-host-protocol.schema.json, the root copy the packaged schema is
 # synced from (schema-sync.test.ts).
+#
+# AMENDMENT (ADR-0023 amendment "Timed faults count from the trigger's answer"; requested by flmnt decision
+# e980a9f5-a6e0-515c-882b-ed02df4ff6ef, verbatim "Re-anchor `for` (Recommended)"; agreed by the founder 2026-12-29 on
+# drafts/timed-fault-reanchor/RULINGS.md, flmnt decision 8d0d7813-a3c7-5ff7-903a-d8807a14fc09, verbatim Q1 "(a) Harness
+# heals (Recommended)", Q2 "(a) Re-anchor everywhere (Recommended)", Q3 to Q5 "Agreed on all (Recommended)").
+# Replaces the EXT-19 amendment above (and nothing else changes): the harness heals a timed fault (Q1 (a)), so `forMs`
+# leaves the `fault` request (a fault carrying it no longer validates, INVALID_REQUEST, no host spawned), and the
+# protocol gains the OPTIONAL request `heal` { service, kind } -> {} (closed shapes, like every method). The stdio
+# adapter arms a timed fault { times: "reset", forMs } as { kind, untilReset: true, detail? }, and its heal(arm), which
+# the harness calls forMs after the trigger answered, sends heal { service, kind } for the same kind. A host drops that
+# fault on heal; reset still drops everything. The version stays 2: the adapter sends heal only for a timed fault, which
+# needs "for" in the configured catalog, so a host that serves no timed fault never receives it (fault shape C
+# precedent). The fake host logs a heal as `heal <kind>`. ArmInput gains heal (boolean: heal the arm after arming, as the
+# harness does), and ArmResult replaces hostSawForMs with hostSawHeal (the kind the host was asked to heal), so the
+# earlier ArmFault scenarios state hostSawHeal absent where they stated hostSawForMs absent.
 
 spec SPEC-RPC-001 "Exchange one request with a spec host"
 context Toolchain
@@ -99,6 +114,7 @@ enforce:
   rejects PROTOCOL_VIOLATION when the host's line is not valid JSON, does not validate against the protocol schema, carries another id, or carries a result that violates the closed shape of the method sent
   rejects HOST_ERROR when the host answers with a JSON-RPC error, relaying its code and message verbatim
   rejects FAULT_UNSUPPORTED when an arm asks the stdio adapter for a fault outside its configured catalog, or for a count its catalog does not declare for that fault, a timed arm on a fault whose catalog entry does not list for included
+  relay a timed arm as untilReset and its heal as the heal request for the same service and kind
   on every outcome leave no host process running
 
 contract:
@@ -382,25 +398,25 @@ scenario "a null id with any other code is a protocol violation":
 scenario "a mapped arm reaches the host as kind operation.fault with its count":
   when: ArmFault { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, catalog: { AppendToStream: { NotLeader: ["once", "times", "reset"], AccessDenied: ["reset"] } }, arm: { operation: "AppendToStream", fault: "NotLeader", times: 2 } }
   predict success:
-    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.NotLeader", hostSawTimes: 2, hostSawForMs: absent, hostSawDetail: absent }
+    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.NotLeader", hostSawTimes: 2, hostSawHeal: absent, hostSawDetail: absent }
     filesystem has []
 
 scenario "once is a count of one":
   when: ArmFault { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, catalog: { AppendToStream: { NotLeader: ["once", "times", "reset"], AccessDenied: ["reset"] } }, arm: { operation: "AppendToStream", fault: "NotLeader", times: 1 } }
   predict success:
-    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.NotLeader", hostSawTimes: 1, hostSawForMs: absent, hostSawDetail: absent }
+    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.NotLeader", hostSawTimes: 1, hostSawHeal: absent, hostSawDetail: absent }
     filesystem has []
 
 scenario "an until-reset arm reaches the host as untilReset":
   when: ArmFault { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, catalog: { AppendToStream: { NotLeader: ["once", "times", "reset"], AccessDenied: ["reset"] } }, arm: { operation: "AppendToStream", fault: "NotLeader", times: "reset" } }
   predict success:
-    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.NotLeader", hostSawTimes: "reset", hostSawForMs: absent, hostSawDetail: absent }
+    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.NotLeader", hostSawTimes: "reset", hostSawHeal: absent, hostSawDetail: absent }
     filesystem has []
 
 scenario "a fault the catalog declares only until reset arms until reset":
   when: ArmFault { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, catalog: { AppendToStream: { NotLeader: ["once", "times", "reset"], AccessDenied: ["reset"] } }, arm: { operation: "AppendToStream", fault: "AccessDenied", times: "reset" } }
   predict success:
-    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.AccessDenied", hostSawTimes: "reset", hostSawForMs: absent, hostSawDetail: absent }
+    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.AccessDenied", hostSawTimes: "reset", hostSawHeal: absent, hostSawDetail: absent }
     filesystem has []
 
 scenario "a fault the catalog declares only until reset is refused for any count":
@@ -412,13 +428,13 @@ scenario "a fault the catalog declares only until reset is refused for any count
 scenario "an arm with a detail reaches the host with its detail":
   when: ArmFault { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, catalog: { AppendToStream: { NotLeader: ["once", "times", "reset"], AccessDenied: ["reset"] } }, arm: { operation: "AppendToStream", fault: "NotLeader", times: 1, detail: { node: "n2" } } }
   predict success:
-    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.NotLeader", hostSawTimes: 1, hostSawForMs: absent, hostSawDetail: { node: "n2" } }
+    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.NotLeader", hostSawTimes: 1, hostSawHeal: absent, hostSawDetail: { node: "n2" } }
     filesystem has []
 
 scenario "a native-shaped line with a detail and until reset reaches the host unchanged":
   when: ArmFault { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, catalog: { AppendToStream: { WRONG_EXPECTED_VERSION: ["reset"] } }, arm: { operation: "AppendToStream", fault: "WRONG_EXPECTED_VERSION", times: "reset", detail: { stream: "s0599e33863c1.ws::domain" } } }
   predict success:
-    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.WRONG_EXPECTED_VERSION", hostSawTimes: "reset", hostSawForMs: absent, hostSawDetail: { stream: "s0599e33863c1.ws::domain" } }
+    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.WRONG_EXPECTED_VERSION", hostSawTimes: "reset", hostSawHeal: absent, hostSawDetail: { stream: "s0599e33863c1.ws::domain" } }
     filesystem has []
 
 scenario "a fault outside the configured catalog is refused naming what is offered":
@@ -469,40 +485,40 @@ scenario "a host may answer a delivery to a service in the invoke result's shape
     response OK ExchangeResult { method: "deliver", sent: { method: "deliver", params: { service: "log", event: "log.requested", payload: { n: 1 } } }, hostSpawned: true, hostAlive: false, result: { status: 200, body: { issued: [] } } }
     filesystem has []
 
-scenario "fault relays a duration as forMs (EXT-19)":
+scenario "heal relays the service and the kind of a timed fault":
+  when: Exchange { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, method: "heal", params: { service: "graph", kind: "Connection.Partition" } }
+  predict success:
+    response OK ExchangeResult { method: "heal", sent: { method: "heal", params: { service: "graph", kind: "Connection.Partition" } }, hostSpawned: true, hostAlive: false, result: {} }
+    filesystem has []
+
+scenario "a fault carrying forMs never reaches a host":
   when: Exchange { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, method: "fault", params: { service: "graph", kind: "Connection.Partition", forMs: 1500 } }
-  predict success:
-    response OK ExchangeResult { method: "fault", sent: { method: "fault", params: { service: "graph", kind: "Connection.Partition", forMs: 1500 } }, hostSpawned: true, hostAlive: false, result: {} }
-    filesystem has []
-
-scenario "a fault with forMs and untilReset never reaches a host":
-  when: Exchange { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, method: "fault", params: { service: "graph", kind: "Connection.Partition", forMs: 1500, untilReset: true } }
   predict rejection INVALID_REQUEST:
-    response ERR ExchangeError { code: "INVALID_REQUEST", hostSpawned: false, hostAlive: false, message: absent, rpcCode: absent, detail: "request/params must NOT be valid" }
+    response ERR ExchangeError { code: "INVALID_REQUEST", hostSpawned: false, hostAlive: false, message: absent, rpcCode: absent, detail: "request/params must NOT have additional properties 'forMs'" }
     filesystem has []
 
-scenario "a fault with forMs and times never reaches a host":
-  when: Exchange { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, method: "fault", params: { service: "graph", kind: "Connection.Partition", forMs: 1500, times: 2 } }
+scenario "a heal without a kind never reaches a host":
+  when: Exchange { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, method: "heal", params: { service: "graph" } }
   predict rejection INVALID_REQUEST:
-    response ERR ExchangeError { code: "INVALID_REQUEST", hostSpawned: false, hostAlive: false, message: absent, rpcCode: absent, detail: "request/params must NOT be valid" }
+    response ERR ExchangeError { code: "INVALID_REQUEST", hostSpawned: false, hostAlive: false, message: absent, rpcCode: absent, detail: matching "required property 'kind'" }
     filesystem has []
 
-scenario "a fault with a forMs below 1 never reaches a host":
-  when: Exchange { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, method: "fault", params: { service: "graph", kind: "Connection.Partition", forMs: 0 } }
+scenario "a heal carrying a count never reaches a host":
+  when: Exchange { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, method: "heal", params: { service: "graph", kind: "Connection.Partition", untilReset: true } }
   predict rejection INVALID_REQUEST:
-    response ERR ExchangeError { code: "INVALID_REQUEST", hostSpawned: false, hostAlive: false, message: absent, rpcCode: absent, detail: "request/params/forMs must be >= 1" }
+    response ERR ExchangeError { code: "INVALID_REQUEST", hostSpawned: false, hostAlive: false, message: absent, rpcCode: absent, detail: "request/params must NOT have additional properties 'untilReset'" }
     filesystem has []
 
-scenario "a timed arm reaches the host as forMs, never as untilReset":
-  when: ArmFault { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, catalog: { Connection: { Partition: ["reset", "for"] }, AppendToStream: { NotLeader: ["once", "times", "reset"] } }, arm: { operation: "Connection", fault: "Partition", times: "reset", forMs: 1500 } }
+scenario "a timed arm reaches the host as untilReset, and its heal as heal":
+  when: ArmFault { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, catalog: { Connection: { Partition: ["reset", "for"] }, AppendToStream: { NotLeader: ["once", "times", "reset"] } }, arm: { operation: "Connection", fault: "Partition", times: "reset", forMs: 1500 }, heal: true }
   predict success:
-    response OK ArmResult { armed: true, hostSawKind: "Connection.Partition", hostSawTimes: absent, hostSawForMs: 1500, hostSawDetail: absent }
+    response OK ArmResult { armed: true, hostSawKind: "Connection.Partition", hostSawTimes: "reset", hostSawHeal: "Connection.Partition", hostSawDetail: absent }
     filesystem has []
 
-scenario "a timed arm with a detail reaches the host with its detail":
-  when: ArmFault { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, catalog: { AppendToStream: { Flaky: ["reset", "for"] } }, arm: { operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 300, detail: { node: "n2" } } }
+scenario "a timed arm with a detail reaches the host with its detail, and its heal names the kind":
+  when: ArmFault { host: { command: ["node", "adapters/stdio-jsonrpc/fixtures/fake-host.mjs", "--mode", "canned"] }, catalog: { AppendToStream: { Flaky: ["reset", "for"] } }, arm: { operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 300, detail: { node: "n2" } }, heal: true }
   predict success:
-    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.Flaky", hostSawTimes: absent, hostSawForMs: 300, hostSawDetail: { node: "n2" } }
+    response OK ArmResult { armed: true, hostSawKind: "AppendToStream.Flaky", hostSawTimes: "reset", hostSawHeal: "AppendToStream.Flaky", hostSawDetail: { node: "n2" } }
     filesystem has []
 
 scenario "a timed arm on a fault the catalog does not declare for is refused":

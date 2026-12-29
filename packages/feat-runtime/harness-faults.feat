@@ -72,6 +72,33 @@ feat 1.0
 #     arm:<service>=<Operation>/<Fault>/for<ms>, and a heal the stub performed as heal:<service>=<Operation>/<Fault>.
 # Unchanged: every scenario above, the contract's error codes plus FAULT_OVERLAP, the arm/consume/fire order.
 # Builds only after the SPEC-CORE-001 amendment of the same draft is agreed.
+#
+# AMENDMENT (ADR-0023 amendment "Timed faults count from the trigger's answer"; requested by flmnt decision
+# e980a9f5-a6e0-515c-882b-ed02df4ff6ef, verbatim "Re-anchor `for` (Recommended)"; agreed by the founder 2026-12-29 on
+# drafts/timed-fault-reanchor/RULINGS.md, flmnt decision 8d0d7813-a3c7-5ff7-903a-d8807a14fc09, verbatim Q1 "(a) Harness
+# heals (Recommended)", Q2 "(a) Re-anchor everywhere (Recommended)", Q3 to Q5 "Agreed on all (Recommended)").
+# Items 3 and 4 of the amendment above are replaced (and nothing else changes):
+#  3. Arm: fault({ operation, fault, detail, times: "reset", forMs }) holds the fault with NO deadline. The harness heals
+#     it: once the trigger has answered (the `when` invoke returned, or, for a case with deliveries and no `when`, the
+#     last delivery returned; Q3 (a)), it calls the adapter's heal(arm), with the same arm, forMs later on the injected
+#     clock (Q1 (a)). A trigger that throws before it answers heals nothing; the next reset disarms (Q4 (b)). A timed
+#     fault on an adapter with no heal() is FAULT_UNSUPPORTED at preflight, before any adapter call, whatever its
+#     catalog declares.
+#  4. Window (TF-2): after the trigger and before stopCapture the harness waits until every timed fault's heal() has
+#     answered, at answer + forMs. The probe's manual clock fires waits in the order they fall due.
+#  7. Stub and fixtures (replacing 7's timing): the stub holds a timed fault until heal(), which it notes as
+#     heal:<service>=<Operation>/<Fault>; options.heal false leaves heal() out (fault-no-heal.config.json).
+#     Ping { then: { waitMs, appends } } answers at once and makes the further appends waitMs after the answer, outside
+#     the invoke (Q2 (a)); Ping { delayMs } waits on the clock inside the invoke before its appends; Ping { throws: true }
+#     throws after its appends, which the probe answers ERR CASE_THREW (its label, as SPEC-RT-009). A delivered payload
+#     carrying delayMs and appends does the same inside a delivery (fault-deliver.config.json: the response stub
+#     delivers). fault-eventual.config.json makes the store eventual (convergenceTimeout 5000) with options.settle,
+#     whose settle() answers true once every pending further append is made, so a write after the heal is captured.
+# The scenario "a timed fault is armed with its duration, holds until it heals, and calls then pass" moves to the
+# eventual fixture, and "a timed fault holds on every call made before its duration has passed" makes its further
+# append after the answer; the other timed scenarios keep their calls. Four scenarios are added: the duration counts
+# from the answer, not the arm; the anchor of a delivery-triggered case is its last delivery; a trigger that throws
+# heals nothing; an adapter with no heal() is refused a timed fault.
 
 spec SPEC-RT-003 "Harness: fault arming, consumption and refusal"
 context Toolchain
@@ -87,20 +114,22 @@ construct:
   needs SPEC-CORE-001
   Types (feat-types): HarnessCase.given.faults?: Fault[] (the IR shape); FaultCatalog =
   Record<string, readonly string[] | Record<string, readonly FaultCount[]>> with FaultCount =
-  "once" | "times" | "reset" | "for"; Fault and FaultArm carry forMs?: number beside times "reset"; FaultFiring; on FeatServiceAdapter `readonly faults?: FaultCatalog`, `fault?(arm: FaultArm)` and
-  `firedFaults?(): Promise<FaultFiring[]>`.
+  "once" | "times" | "reset" | "for"; Fault and FaultArm carry forMs?: number beside times "reset"; FaultFiring; on FeatServiceAdapter `readonly faults?: FaultCatalog`, `fault?(arm: FaultArm)`,
+  `heal?(arm: FaultArm): Promise<void>` and `firedFaults?(): Promise<FaultFiring[]>`.
   Preflight, in the same first step as SPEC-RT-002's checks and before any adapter call: for each
   fault of the case, the named service's adapter must have fault() and list the operation and the
   fault under it, and the count the case writes (once, times n, until reset) must be among the
   counts that fault declares (an array-shaped entry declares all three); otherwise throw
   HarnessConfigurationError FAULT_UNSUPPORTED with service and a detail that lists the adapter's
   catalog, or names the declared counts, or says "no fault()". A fault with forMs counts as "for", which an
-  array-shaped entry never declares. A fault with forMs and any other fault of the same service and operation
+  array-shaped entry never declares, and it needs the adapter's heal(), else FAULT_UNSUPPORTED naming heal().
+  A fault with forMs and any other fault of the same service and operation
   in one case throw HarnessConfigurationError FAULT_OVERLAP with service and a detail naming both faults.
   Arm each fault in written order, after the given executes and before startCapture:
-  fault({ operation, fault, detail, times }), plus forMs for a timed fault; note the clock when each timed
-  arm resolves. After the trigger and before stopCapture, wait on the injected Clock (real by default) until
-  forMs has passed since each timed fault's arm resolved. After stopCapture, for each service that was armed and
+  fault({ operation, fault, detail, times }), plus forMs for a timed fault, which the adapter holds with no
+  deadline. Once the trigger has answered (the when invoke returned, or the last delivery returned), schedule
+  each timed fault's heal(arm) forMs later on the injected Clock (real by default), and wait until every heal
+  has answered before stopCapture. A trigger that throws heals nothing. After stopCapture, for each service that was armed and
   has firedFaults(), call it once: a fault armed times n must have fired n times and one armed until
   reset, timed or not, at least once, else add the violation FAULT_NOT_CONSUMED naming service, operation, fault,
   expected and actual. A service without firedFaults() is not checked.
@@ -108,12 +137,13 @@ construct:
 
 enforce:
   check that every fault of the case is offered by its service's adapter before any adapter call
-  rejects FAULT_UNSUPPORTED when a fault names an operation or a fault the adapter does not offer, an adapter with no fault method, or a count the fault does not declare, a timed fault on an entry that does not list for included
+  rejects FAULT_UNSUPPORTED when a fault names an operation or a fault the adapter does not offer, an adapter with no fault method, or a count the fault does not declare, a timed fault on an entry that does not list for or on an adapter with no heal method included
   rejects FAULT_OVERLAP when a timed fault shares its service and operation with any other fault of the case
+  rejects CASE_THREW when the trigger throws before it answers, and no timed fault is healed
   arm the faults in written order after the given executes and before the capture window opens
-  consume a once fault on the next call, a times n fault on the next n, an until reset fault on every call of the case, a timed fault on every call until its duration has passed
-  hand a timed fault its duration and leave the heal to the adapter that owns it
-  keep the capture window open until every timed fault's duration has passed since its arm resolved
+  consume a once fault on the next call, a times n fault on the next n, an until reset fault on every call of the case, a timed fault on every call until it is healed
+  hold a timed fault with no deadline and heal it by its adapter's heal its duration after the trigger answered, on the injected clock
+  keep the capture window open until every timed fault has healed
   fail the case with FAULT_NOT_CONSUMED when an observed fault fired fewer times than armed
   leave an adapter that cannot see consumption unchecked
 
@@ -356,7 +386,7 @@ scenario "a timed fault beside another fault on the same operation is refused be
 
 scenario "a timed fault is armed with its duration, holds until it heals, and calls then pass":
   when: RunHarnessCase {
-    config: "packages/feat-runtime/fixtures/harness/fault.config.json"
+    config: "packages/feat-runtime/fixtures/harness/fault-eventual.config.json"
     cases: [
       { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1, then: { waitMs: 2000, appends: 1 } } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
     ]
@@ -407,4 +437,48 @@ scenario "a timed fault on an adapter that cannot see consumption is exempt":
   }
   predict success:
     response OK RunResult { outcome: "passed", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping heal:store=AppendToStream/Flaky stop:store", armedDetail: absent, readHint: absent, violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "a timed fault counts its duration from the trigger's answer, not from its arm":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { delayMs: 2000, appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky heal:store=AppendToStream/Flaky stop:store fired:store", armedDetail: absent, readHint: absent, violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "a timed fault in a case triggered by deliveries counts from the last delivery's answer":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-deliver.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, delivers: [ { event: "Placed", payload: { n: 1, delayMs: 1000, appends: 1 }, service: "response" }, { event: "Placed", payload: { n: 2, delayMs: 1000, appends: 1 }, service: "response" } ], prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store deliver:response=Placed/1 consume:store=AppendToStream:Flaky deliver:response=Placed/2 consume:store=AppendToStream:Flaky heal:store=AppendToStream/Flaky stop:store fired:store", armedDetail: absent, readHint: absent, violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "a trigger that throws before it answers heals nothing":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1, throws: true } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict rejection CASE_THREW:
+    response ERR HarnessError { code: "CASE_THREW", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky", service: absent, detail: matching "threw" }
+    filesystem has []
+
+scenario "a timed fault on an adapter with no heal is refused before any effect":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-no-heal.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { appends: 1 } } ], faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict rejection FAULT_UNSUPPORTED:
+    response ERR HarnessError { code: "FAULT_UNSUPPORTED", calls: "", service: "store", detail: matching "heal" }
     filesystem has []

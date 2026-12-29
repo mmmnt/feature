@@ -34,7 +34,8 @@
         { "$ref": "#/definitions/requests/settle" },
         { "$ref": "#/definitions/requests/read" },
         { "$ref": "#/definitions/requests/deliver" },
-        { "$ref": "#/definitions/requests/fault" }
+        { "$ref": "#/definitions/requests/fault" },
+        { "$ref": "#/definitions/requests/heal" }
       ]
     },
     "requests": {
@@ -291,20 +292,37 @@
             "type": "object",
             "required": ["service", "kind"],
             "additionalProperties": false,
-            "description": "Arm a fault (fault shape C, founder ruling 2026-11-13): times n applies it to the next n calls; untilReset holds it until the next reset; neither is once. times and untilReset are exclusive. detail is the spec's fault detail, carried opaquely; the host applies the fault only where the detail matches (e.g. { stream } restricts it to that stream). forMs holds the fault on every matching call until that many milliseconds of wall time have passed since the host answered this request, then drops it; reset drops it earlier (ADR-0023 amendment, timed faults). forMs is exclusive with times and with untilReset.",
+            "description": "Arm a fault (fault shape C, founder ruling 2026-11-13): times n applies it to the next n calls; untilReset holds it until the next reset; neither is once. times and untilReset are exclusive. detail is the spec's fault detail, carried opaquely; the host applies the fault only where the detail matches (e.g. { stream } restricts it to that stream). A timed fault (ADR-0023 amendment, re-anchored by flmnt e980a9f5) arrives as untilReset and is dropped by a later heal request for the same service and kind, or by reset.",
             "properties": {
               "service": { "$ref": "#/definitions/service" },
               "kind": { "type": "string", "minLength": 1 },
               "times": { "type": "integer", "minimum": 1 },
               "untilReset": { "const": true },
-              "forMs": { "type": "integer", "minimum": 1 },
               "detail": { "type": "object" }
             },
             "allOf": [
-              { "not": { "properties": { "times": true, "untilReset": true }, "required": ["times", "untilReset"] } },
-              { "not": { "properties": { "forMs": true, "times": true }, "required": ["forMs", "times"] } },
-              { "not": { "properties": { "forMs": true, "untilReset": true }, "required": ["forMs", "untilReset"] } }
+              { "not": { "properties": { "times": true, "untilReset": true }, "required": ["times", "untilReset"] } }
             ]
+          }
+        }
+      },
+      "heal": {
+        "type": "object",
+        "required": ["jsonrpc", "id", "method", "params"],
+        "additionalProperties": false,
+        "properties": {
+          "jsonrpc": { "const": "2.0" },
+          "id": { "$ref": "#/definitions/id" },
+          "method": { "const": "heal" },
+          "params": {
+            "type": "object",
+            "required": ["service", "kind"],
+            "additionalProperties": false,
+            "description": "Heal a timed fault (ADR-0023 amendment \"Timed faults count from the trigger's answer\", flmnt e980a9f5; founder 2026-12-29, Q1 (a)): the harness sends it forMs after the trigger answered, for a fault it armed untilReset with the same service and kind. The host drops that fault, so later matching calls pass; the next reset still drops everything. Optional: the adapter sends it only for a timed fault, which needs \"for\" in the configured catalog, so a host that serves no timed fault never receives it.",
+            "properties": {
+              "service": { "$ref": "#/definitions/service" },
+              "kind": { "type": "string", "minLength": 1 }
+            }
           }
         }
       }
@@ -412,6 +430,7 @@
         "anyOf": [{ "$ref": "#/definitions/empty" }, { "$ref": "#/definitions/results/invoke" }]
       },
       "fault": { "$ref": "#/definitions/empty" },
+      "heal": { "$ref": "#/definitions/empty" },
       "invoke": {
         "type": "object",
         "required": ["status", "body"],

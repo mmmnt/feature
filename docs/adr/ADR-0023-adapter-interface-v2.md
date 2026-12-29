@@ -175,6 +175,59 @@ Rejected for timed faults:
   **Allowing the overlap and documenting it** (TF-5 (c)): an `until reset` fault would end silently at the heal.
 
 
+## Amendment: timed faults count from the trigger's answer (2026-12-29)
+
+Requested by flmnt for its FOW-4 timed-fault race: the flmnt founder ruled on 2026-12-29, verbatim "Re-anchor `for`
+(Recommended)" (flmnt decision e980a9f5-a6e0-515c-882b-ed02df4ff6ef): "In Feature, EXT-19's `for <ms>` now counts from
+the moment the scenario's `when` invoke answers, not from the arm. The runtime arms the fault with no deadline and
+disarms it forMs after the trigger returns. flmnt takes it with a Feature version bump." Agreed by the founder
+2026-12-29 on the workshop `drafts/timed-fault-reanchor/RULINGS.md` (flmnt decision
+8d0d7813-a3c7-5ff7-903a-d8807a14fc09), verbatim: Q1 "(a) Harness heals (Recommended)", Q2 "(a) Re-anchor everywhere
+(Recommended)", Q3 to Q5 "Agreed on all (Recommended)".
+
+Why: the harness armed each fault, then ran `startCapture` on every service, and only then invoked the trigger, while
+the owner's heal ran from the arm. On a slow runner the capture start alone could eat most of a 1.5 s duration, so
+the product's write arrived after the heal and the fault was never seen: the duration a spec wrote was not the
+duration the product got.
+
+- **The anchor is the trigger's answer.** A timed fault is armed with `forMs` and held with **no deadline**. Once the
+  trigger has answered (the `when` invoke returned, or, for a case triggered by deliveries, the last delivery returned:
+  Q3 (a)), the harness heals it `forMs` later on its injected clock (ADR-0041's shape, wall time by default). The
+  capture window stays open until every timed fault has healed (TF-2), now `answer + forMs`.
+- **The harness heals** (Q1 (a)). This supersedes TF-1's "the fault's owner heals it, not a harness timer":
+  `FeatServiceAdapter` gains the optional `heal?(arm)`, called with the arm `fault()` received. A timed fault on an
+  adapter with no `heal()` is `FAULT_UNSUPPORTED` at preflight, before any effect, whatever its catalog declares.
+  `@mmmnt/feat-fault-proxy`'s `arm(fault, detail?)` loses `{ forMs }` and keeps no timer; the Neo4j and Kurrent
+  adapters heal by `proxy.disarm()` (proxy-wide, which `FAULT_OVERLAP` already makes safe). The Host Protocol gains the
+  optional request `heal { service, kind } -> {}`, and `forMs` leaves the `fault` request: the stdio adapter arms a
+  timed fault as `untilReset` and sends `heal` later. The protocol stays at version 2 (fault shape C: the adapter
+  sends `heal` only for a timed fault, which needs `for` in the configured catalog).
+- **A trigger that throws heals nothing** (Q4 (b)): the case has already failed, and the next `reset()` disarms the
+  fault, as it does every fault.
+- **Re-anchored everywhere** (Q2 (a)): the grammar reference's `fault` row, corpus exemplar #15 and SPEC-RT-003's
+  scenarios now describe a product that answers and lands its write after the heal. A product that retries inside its
+  own request can no longer see the heal, so it is not specifiable with `for`; `times <n>` states "fails n times,
+  then the retry lands" by count. No grammar, parser or IR change.
+- **Release** (Q5): a minor bump of the one fixed version every package shares (all 0.x).
+
+The rejected alternative "A harness timer with an adapter `heal(arm)` hook and a protocol `heal` method" of the
+timed-faults amendment is now the decision. Its reason for rejection, that a spec host serving its stdin in order
+would queue the heal behind the very invoke it was meant to unblock, no longer applies: the heal is sent only after
+that invoke has answered.
+
+Rejected for the re-anchor:
+
+- **The owner keeps the timer and the harness only moves its start** (Q1 (b)): `fault()` arms holding, a new adapter
+  call `startHeals()` after the answer starts each owner's `forMs` timer, fault-proxy gains `startHeal()` and the
+  protocol `startHeals { service }`. TF-1 would stand, but every owner still needs a new entry point, and the window
+  wait would duplicate each owner's timer: one timer per owner instead of one.
+- **Two anchors**, `for <n>ms` from the answer and `for <n>ms from arm` (Q2 (b)): a grammar, IR, protocol and lint
+  change for no consumer; the only consumer needs the answer anchor, and `times <n>` covers in-request retry.
+- **`FAULT_UNSUPPORTED` for a timed fault in a delivery-triggered case** (Q3 (b)): the anchor is "the trigger has
+  answered", whichever form the trigger takes.
+- **Anchoring at the moment a trigger threw and healing on schedule** (Q4 (a)): the case has already failed, and a heal
+  after the failure only delays its report.
+
 ## Amendment: a write-unavailable graph fault (2026-12-27)
 
 Agreed by the founder 2026-12-27: EXT-20's drafts, WF-1 to WF-7 as recommended, verbatim "agreed on all" (flmnt

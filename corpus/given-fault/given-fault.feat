@@ -12,6 +12,16 @@ feat 1.0
 # that holds for a stated wall-clock time and then heals, `for <n>ms` or `for <n>s`. The IR gains
 # `forMs` beside `times: "reset"` (given-fault.ir.json is regenerated at build). The enforce block
 # gains the retry line the new scenario exercises. Every other scenario is unchanged.
+#
+# AMENDMENT (ADR-0023 amendment "Timed faults count from the trigger's answer"; requested by flmnt decision
+# e980a9f5-a6e0-515c-882b-ed02df4ff6ef, verbatim "Re-anchor `for` (Recommended)"; agreed by the founder 2026-12-29 on
+# drafts/timed-fault-reanchor/RULINGS.md, flmnt decision 8d0d7813-a3c7-5ff7-903a-d8807a14fc09, verbatim Q2 "(a)
+# Re-anchor everywhere (Recommended)"). The timed scenario is re-read, its text and IR unchanged: `for 1500ms` now
+# counts from the moment PlaceOrder answers, not from the arm, and nothing heals the partition while the request is
+# open. So the product that passes it answers 202 having queued the append, and its retry lands after the heal, inside
+# the capture window, which stays open until the heal (an eventual store then settles it by awaitConvergence). A product that
+# retries inside its own request until the store comes back can no longer be specified with `for`; `times <n>` states
+# "fails n times, then the retry lands" by count.
 
 spec SPEC-ORD-003 "PlaceOrder under product faults"
 context Orders

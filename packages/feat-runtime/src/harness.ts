@@ -172,6 +172,10 @@ export function faultProblem(adapter: FeatServiceAdapter | undefined, f: Fault):
     f.forMs !== undefined ? "for" : f.times === "reset" ? "reset" : f.times === 1 && counts.includes("once") ? "once" : "times";
   if (!counts.includes(wanted))
     return `the fault '${f.operation}/${f.fault}' of '${f.service}' declares only ${counts.map((c) => COUNT_WORDS[c]).join(" | ")}, not ${f.forMs !== undefined ? `for ${f.forMs}ms` : f.times === "reset" ? "until reset" : f.times === 1 ? "once" : `times ${f.times}`}`;
+  // ADR-0023 amendment "Timed faults count from the trigger's answer" (Q1 (a)): the harness heals a timed fault by the
+  // adapter's heal(), so an adapter without one cannot offer it, whatever its catalog declares.
+  if (f.forMs !== undefined && typeof adapter.heal !== "function")
+    return `the adapter for '${f.service}' has no heal() method, so it cannot heal the timed fault '${f.operation}/${f.fault}'`;
   return undefined;
 }
 
@@ -461,13 +465,14 @@ export async function createHarness(opts: {
 
     // ADR-0023: faults are armed after the seeds and the given executes (setup never consumes them)
     // and before the capture window (arming is never a captured effect), in written order.
-    // A timed fault (ADR-0023 amendment, TF-1) carries its duration; its adapter heals it. The harness notes when
-    // each timed arm resolved, to keep the capture window open until the heal (TF-2).
-    const healedBy: number[] = [];
+    // A timed fault (ADR-0023 amendment "Timed faults count from the trigger's answer", flmnt e980a9f5) is armed with
+    // its duration and held with no deadline: nothing heals it until the trigger has answered.
+    const timed: { adapter: FeatServiceAdapter; arm: Omit<Fault, "service">; forMs: number }[] = [];
     for (const f of c.given?.faults ?? []) {
       const { service, ...arm } = f;
-      await services.get(service)!.fault!(arm);
-      if (f.forMs !== undefined) healedBy.push(wallClock.now() + f.forMs);
+      const adapter = services.get(service)!;
+      await adapter.fault!(arm);
+      if (f.forMs !== undefined) timed.push({ adapter, arm, forMs: f.forMs });
     }
 
     // ── Capture window ──
@@ -512,11 +517,18 @@ export async function createHarness(opts: {
       if (d.service === "response" && answered) captured = answered;
     }
 
-    // TF-2: the window stays open until every timed fault has healed; a trigger that outlasted them waits for nothing.
-    // Settling after the heal is still each adapter's settle (awaitConvergence below).
-    const lastHeal = Math.max(-Infinity, ...healedBy);
-    const remaining = lastHeal - wallClock.now();
-    if (remaining > 0) await new Promise<void>((resolve) => wallClock.setTimeout(resolve, remaining));
+    // The trigger has answered: the `when` invoke returned, or the last delivery did (Q3 (a)). Each timed fault is
+    // healed by its adapter's heal() forMs later on the injected clock (Q1 (a)). A trigger that threw never reaches
+    // this point, so its heals are skipped and the next reset disarms them (Q4 (b)). TF-2: the window stays open until
+    // every timed fault has healed; settling after the heal is still each adapter's settle (awaitConvergence below).
+    await Promise.all(
+      timed.map(
+        ({ adapter, arm, forMs }) =>
+          new Promise<void>((resolve, reject) => {
+            wallClock.setTimeout(() => void Promise.resolve().then(() => adapter.heal!(arm)).then(resolve, reject), forMs);
+          }),
+      ),
+    );
 
     await awaitConvergence(c.prediction.services, config.services, services);
 

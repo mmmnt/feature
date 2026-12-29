@@ -25,6 +25,17 @@ feat 1.0
 # library (SPEC-FPX-001 as amended), which heals the path by its own disarm. once and times stay refused. The script
 # gains `fault:<ns>:Connection.<Fault>:for<ms>` and `healed:<ns>` (waits, with no timer of its own, until the
 # library reports the fault healed). Consumption stays unobserved, so the harness exempts a timed transport fault.
+#
+# AMENDMENT (ADR-0023 amendment "Timed faults count from the trigger's answer"; requested by flmnt decision
+# e980a9f5-a6e0-515c-882b-ed02df4ff6ef, verbatim "Re-anchor `for` (Recommended)"; agreed by the founder 2026-12-29 on
+# drafts/timed-fault-reanchor/RULINGS.md, flmnt decision 8d0d7813-a3c7-5ff7-903a-d8807a14fc09, verbatim Q1 "(a) Harness
+# heals (Recommended)", Q2 "(a) Re-anchor everywhere (Recommended)", Q3 to Q5 "Agreed on all (Recommended)").
+# Replaces the EXT-19 amendment's heal (and nothing else changes): fault() arms a timed Connection fault on the
+# fault-proxy library with no duration (SPEC-FPX-001 as amended), held with no deadline, and the adapter gains
+# heal(arm), which the harness calls forMs after the trigger answered and which disarms the proxy (proxy-wide, safe
+# under FAULT_OVERLAP). heal() on a fault that declares no for is FAULT_UNSUPPORTED. The script gains `answer:<ns>`
+# (the trigger has answered: the probe, as the harness does, schedules heal(arm) of the namespace's timed fault forMs
+# from then), and `healed:<ns>` now waits, with no timer of its own, until that heal has answered.
 
 spec SPEC-ADPKUR-002 "Kurrent adapter: transport faults on the system's path"
 context Toolchain
@@ -39,13 +50,14 @@ construct:
   needs SPEC-ADPKUR-001
   Add `Connection: { Timeout: ["reset", "for"], ConnectionReset: ["reset", "for"], Partition: ["reset", "for"] }` to the fault catalog when `options.proxy` is configured
   (`{ api, name }` plus, for container control, `container`); without it the catalog has no
-  Connection entry. fault() with Connection delegates to the shared fault-proxy library, forMs included; reset()
-  calls the library's disarm. The adapter's own clients never use the proxy.
+  Connection entry. fault() with Connection delegates to the shared fault-proxy library, a timed fault held with no
+  deadline; heal(arm) of a timed Connection fault and reset() call the library's disarm. The adapter's own clients never use the proxy.
 
 enforce:
   rejects FAULT_UNSUPPORTED when a Connection fault is armed with a count it does not declare (until reset and for only), or without options.proxy
   the adapter's observation is on a connection the proxy does not carry
   reset removes every toxic, re-enables the proxy and restores a stopped or paused container
+  heal a timed Connection fault by the library's disarm when the harness calls heal, never before
 
 contract:
   input ObserveInput
@@ -82,10 +94,10 @@ scenario "the proxy reports no activation, so firedFaults is not offered":
     response OK ObserveResult { trace: "setup:a fault:a:Connection.Partition fired:a=unobserved" }
     filesystem has []
 
-scenario "a timed partition refuses the system's write and the same write lands once it has healed (EXT-19)":
-  when: ObserveKurrentTransport { script: "setup:a start:a fault:a:Connection.Partition:for1500 write:a:orders:Placed healed:a write:a:orders:Placed settle:a stop:a" }
+scenario "a timed partition refuses the system's write and the same write lands once it is healed after the answer":
+  when: ObserveKurrentTransport { script: "setup:a start:a fault:a:Connection.Partition:for1500 write:a:orders:Placed answer:a healed:a write:a:orders:Placed settle:a stop:a" }
   predict success:
-    response OK ObserveResult { trace: "setup:a start:a fault:a:Connection.Partition:for1500 write:a!TRANSPORT_FAILURE healed:a write:a settle:a=true stop:a=1", last: "orders/Placed" }
+    response OK ObserveResult { trace: "setup:a start:a fault:a:Connection.Partition:for1500 write:a!TRANSPORT_FAILURE answer:a healed:a write:a settle:a=true stop:a=1", last: "orders/Placed" }
     filesystem has []
 
 scenario outline "a transport fault that the proxy cannot scope to one call is refused":
