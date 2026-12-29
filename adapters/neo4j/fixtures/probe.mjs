@@ -381,6 +381,9 @@ async function run(input, mode, over = {}) {
   };
 
   const trace = [];
+  // (amendment, re-anchored) per namespace: the last timed arm, and the heal an `answer` step scheduled for it.
+  const timedArms = new Map();
+  const heals = new Map();
   const body = {};
   let last;
   let lastPeek;
@@ -598,14 +601,27 @@ async function run(input, mode, over = {}) {
           // (amendment EXT-19) fault:<ns>:Connection.<Fault>:for<ms> arms a timed fault: until reset plus forMs.
           const forMs = count !== undefined && /^for[0-9]+$/.test(count) ? Number(count.slice(3)) : undefined;
           const times = count === undefined || count === "reset" || forMs !== undefined ? "reset" : count === "once" ? 1 : Number(count.replace("times", ""));
-          await adapter(l).fault({ operation, fault, ...(detail !== undefined ? { detail } : {}), times, ...(forMs !== undefined ? { forMs } : {}) });
+          const arm = { operation, fault, ...(detail !== undefined ? { detail } : {}), times, ...(forMs !== undefined ? { forMs } : {}) };
+          await adapter(l).fault(arm);
+          if (forMs !== undefined) timedArms.set(l, { arm, forMs });
           trace.push(`fault:${l}:${a}${forMs !== undefined ? `:for${forMs}` : ""}`);
           break;
         }
+        case "answer": {
+          // (amendment, re-anchored: founder 2026-12-29, Q1 (a)) The trigger has answered: as the harness does, heal the
+          // namespace's timed fault by the adapter's heal() forMs from now.
+          const t = timedArms.get(l);
+          if (t === undefined) throw new Error(`answer:${l} has no timed fault to heal`);
+          heals.set(l, new Promise((resolve, reject) => setTimeout(() => adapter(l).heal(t.arm).then(resolve, reject), t.forMs)));
+          trace.push(`answer:${l}`);
+          break;
+        }
         case "healed": {
-          // (amendment EXT-19) Waits, with no bound of its own, until the fault-proxy library reports the fault healed.
-          // A heal that never comes fails the scenario at the test's timeout, never as a pass.
-          while (adapter(l).proxyArmed().length > 0) await new Promise((r) => setTimeout(r, 10));
+          // Waits, with no bound of its own, until the heal the answer step scheduled has answered. A heal that never
+          // comes fails the scenario at the test's timeout, never as a pass.
+          const heal = heals.get(l);
+          if (heal === undefined) throw new Error(`healed:${l} follows no answer step`);
+          await heal;
           trace.push(`healed:${l}`);
           break;
         }
