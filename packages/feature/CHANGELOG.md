@@ -1,5 +1,18 @@
 # @mmmnt/feature
 
+## 0.22.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-analyze@0.22.0
+  - @mmmnt/feat-core@0.22.0
+  - @mmmnt/feat-derive@0.22.0
+  - @mmmnt/feat-emit-ts@0.22.0
+  - @mmmnt/feat-runner@0.22.0
+  - @mmmnt/feat-runtime@0.22.0
+  - @mmmnt/feat-types@0.22.0
+
 ## 0.21.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@mmmnt/feat-adapter-redis",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Redis service adapter for Feat: a snapshot diff of the namespace's keys, state by key or namespace scan, and credentials and a CA read from files, and Connection faults on the system's path through a per-namespace proxy",
   "type": "module",
   "main": "dist/index.js",
