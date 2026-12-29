@@ -1,0 +1,34 @@
+{
+  "$schema": "https://feat.dev/schemas/contract.json",
+  "specId": "SPEC-KIT-001",
+  "schemas": {
+    "CheckInput": {
+      "type": "object",
+      "required": ["host"],
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": "string", "minLength": 1 },
+        "profile": { "type": "string", "minLength": 1 }
+      }
+    },
+    "CheckReport": {
+      "type": "object",
+      "required": ["failed", "skipped", "passed"],
+      "additionalProperties": false,
+      "properties": {
+        "failed": { "type": "string" },
+        "skipped": { "type": "string" },
+        "passed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "CheckError": {
+      "type": "object",
+      "required": ["code", "detail"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "enum": ["PROFILE_INVALID", "HOST_UNAVAILABLE"] },
+        "detail": { "type": "string" }
+      }
+    }
+  }
+}

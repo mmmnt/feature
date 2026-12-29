@@ -1,0 +1,139 @@
+feat 1.0
+
+# SPEC-KIT-001 — the Feat Host Protocol conformance suite (EXT-18). DRAFT, not agreed: drafts/host-conformance/RULINGS.md
+# stages the open questions; the lines below follow its recommendations.
+#
+# Ruled ground: drafts/stdio-jsonrpc-adapter/ADR-DRAFT.md decision 10 (Ruled; Sift decision 05537e6e, founder 2026-11-09,
+# "flip it"): Feature generates a protocol conformance suite from schemas/feat-host-protocol.schema.json, and a product's
+# CI runs it against its own spec host. The fake host of SPEC-RPC-001/002 tests the adapter, never a real host.
+#
+# What it is. `@mmmnt/feat-adapter-kit` exports `checkHost(options)`, which spawns a spec host over stdio (one JSON object
+# per line, decision 2), runs every check below against it with its own line transport (never the adapter's client,
+# which refuses to send an invalid request), and answers a report { passed, failed, skipped } naming each check; and
+# `hostProtocolContract(name, options)`, which registers one vitest test per check, so a product adds one test file.
+# Requests and results are derived from the schema (`#/definitions/requests`, `#/definitions/results/<method>`), so a
+# method added to the schema is a check added to the suite. What the schema leaves opaque (service names, an invoke
+# command and its input, a seed record, a fault kind, a clock read-back) comes from the product's profile; a check that
+# needs a profile entry the product did not give is SKIPPED BY NAME, never passed.
+#
+# The checks (names are the report's, stable):
+#   envelope.parse-error-null-id   a line that is not JSON is answered { id: null, error -32700 } (decision 4)
+#   envelope.invalid-request       a JSON line that is not a request (id 0, no jsonrpc) is answered { id: null, -32600 }
+#   envelope.method-not-found      an unknown method is answered -32601 with its id
+#   <method>.valid                 for each method of the schema, a valid request's result validates against
+#                                  #/definitions/results/<method> (closed shapes, decision 3)
+#   <method>.invalid               for each method, a request missing a required param, and one with an extra param, are
+#                                  answered -32602 with their ids, and the host answers the next request
+#   setup.additive                 a second role's setup opens its ports and leaves the first role's open (decision 3)
+#   setup.namespace-echo           setup answers { protocol: 2, namespace } with the namespace it was sent
+#   setup.namespace-mismatch       a later role sending another namespace is answered -32602
+#   setup.protocol                 a setup with another protocol version is answered -32602
+#   reset.keeps-namespace          reset leaves the namespace; a later setup with it is accepted
+#   capture.peek-repeatable        peekCapture twice answers the same records; stopCapture answers them and any since
+#   settle.boolean                 settle answers { settled: boolean }; false is never an error (ADR-0021)
+#   setClock.freeze                with the profile's clock read-back, a frozen clock is the one the invoke reports
+#   setClock.unfreeze              setClock null returns the host to its wall clock
+#   fault.consumed                 a fault armed with times 1 changes the profile's faulted invoke once, then not
+#   fault.disarmed-by-reset        a fault armed until reset changes it until reset, and not after
+#   heal.disarms                   heal { service, kind } of a fault armed until reset ends it (EXT-19, re-anchored)
+#   teardown.forgets-namespace     after the last role tears down, a setup with another namespace is accepted
+#
+# Driven through packages/feat-adapter-kit/fixtures/probe.mjs (part of the build, not shipped). `CheckHost { host,
+# profile? }` runs checkHost() against packages/feat-adapter-kit/fixtures/reference-host.mjs: `host` is "reference" (a
+# host that honours the protocol), a mutant "break:<check>" that breaks exactly that check, or "absent" (a command that
+# does not exist); `profile` names a fixture profile: "full" (default), "nofault" (no fault entry), "noclock" (no clock
+# read-back) or "unknown-key" (a profile with a key the suite does not know). The answer joins check names with commas,
+# in the suite's order.
+
+spec SPEC-KIT-001 "Adapter kit: a conformance suite for a spec host of the Feat Host Protocol"
+context Toolchain
+aggregate Adapters
+type infrastructure
+status draft
+
+construct:
+  handler at packages/feat-adapter-kit/src/host-protocol.ts
+  touches packages/feat-adapter-kit/**
+  touches feat.config.json
+  needs SPEC-RPC-001
+  needs SPEC-RPC-002
+  Export checkHost({ command, cwd?, env?, profile }) and hostProtocolContract(name, options) from the kit. checkHost
+  spawns the host, runs the checks in the order the header lists them against one host process, and answers
+  { passed, failed, skipped } with each failure's detail; hostProtocolContract registers one vitest test per check (a
+  skipped check is it.skip with its reason). Every request and every result shape is taken from the packaged
+  feat-host-protocol.schema.json; the suite carries no copy of a shape. A request is answered within the stdio
+  adapter's request limit, or its check fails naming the method. The run fails when no check executed.
+
+enforce:
+  rejects PROFILE_INVALID when the profile has a key the suite does not know, or misses services
+  rejects HOST_UNAVAILABLE when the host's command cannot be started
+  a check that needs a profile entry the product did not give is skipped by name, never passed
+  take every request and result shape from the schema, never from a list in the suite
+  a host that breaks a check fails that check by name
+
+contract:
+  input CheckInput
+  response CheckReport
+  error CheckError
+
+scenario "a host that honours the protocol passes every check":
+  when: CheckHost { host: "reference" }
+  predict success:
+    response OK CheckReport { failed: "", skipped: "", passed: any }
+    filesystem has []
+
+scenario outline "a host that breaks one rule fails that check by name":
+  when: CheckHost { host: <host> }
+  predict success:
+    response OK CheckReport { failed: <failed>, skipped: "", passed: any }
+    filesystem has []
+  examples:
+    | host                                   | failed                           |
+    | "break:envelope.parse-error-null-id"   | "envelope.parse-error-null-id"   |
+    | "break:envelope.invalid-request"       | "envelope.invalid-request"       |
+    | "break:envelope.method-not-found"      | "envelope.method-not-found"      |
+    | "break:settle.valid"                   | "settle.valid"                   |
+    | "break:reset.invalid"                  | "reset.invalid"                  |
+    | "break:setup.additive"                 | "setup.additive"                 |
+    | "break:setup.namespace-echo"           | "setup.namespace-echo"           |
+    | "break:setup.namespace-mismatch"       | "setup.namespace-mismatch"       |
+    | "break:setup.protocol"                 | "setup.protocol"                 |
+    | "break:reset.keeps-namespace"          | "reset.keeps-namespace"          |
+    | "break:capture.peek-repeatable"        | "capture.peek-repeatable"        |
+    | "break:settle.boolean"                 | "settle.boolean"                 |
+    | "break:setClock.freeze"                | "setClock.freeze"                |
+    | "break:setClock.unfreeze"              | "setClock.unfreeze"              |
+    | "break:fault.consumed"                 | "fault.consumed"                 |
+    | "break:fault.disarmed-by-reset"        | "fault.disarmed-by-reset"        |
+    | "break:heal.disarms"                   | "heal.disarms"                   |
+    | "break:teardown.forgets-namespace"     | "teardown.forgets-namespace"     |
+
+scenario "a host that never answers a line it cannot read fails the parse-error check within the request limit":
+  when: CheckHost { host: "break:envelope.parse-error-null-id:silent" }
+  predict success:
+    response OK CheckReport { failed: "envelope.parse-error-null-id", skipped: "", passed: any }
+    filesystem has []
+
+scenario "without a fault entry the fault and heal checks are skipped by name, not passed":
+  when: CheckHost { host: "reference", profile: "nofault" }
+  predict success:
+    response OK CheckReport { failed: "", skipped: "fault.consumed,fault.disarmed-by-reset,heal.disarms", passed: any }
+    filesystem has []
+
+scenario "without a clock read-back the clock checks are skipped by name, not passed":
+  when: CheckHost { host: "reference", profile: "noclock" }
+  predict success:
+    response OK CheckReport { failed: "", skipped: "setClock.freeze,setClock.unfreeze", passed: any }
+    filesystem has []
+
+scenario "a profile with a key the suite does not know is refused before the host is started":
+  when: CheckHost { host: "reference", profile: "unknown-key" }
+  predict rejection PROFILE_INVALID:
+    response ERR CheckError { code: "PROFILE_INVALID", detail: matching "unknown" }
+    filesystem has []
+
+scenario "a host command that cannot be started is refused":
+  when: CheckHost { host: "absent" }
+  predict rejection HOST_UNAVAILABLE:
+    response ERR CheckError { code: "HOST_UNAVAILABLE", detail: any }
+    filesystem has []

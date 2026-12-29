@@ -1,0 +1,15 @@
+diff --git a/feat.config.json b/feat.config.json
+index 5dca707..2dd0e70 100644
+--- a/feat.config.json
++++ b/feat.config.json
+@@ -233,6 +233,10 @@
+       "SweepCorpus": {
+         "module": "packages/feat-grammar/fixtures/probe.mjs",
+         "export": "sweepCorpus"
++      },
++      "CheckHost": {
++        "module": "packages/feat-adapter-kit/fixtures/probe.mjs",
++        "export": "checkHost"
+       }
+     }
+   },
