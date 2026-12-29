@@ -1,5 +1,22 @@
 # @mmmnt/feature
 
+## 0.21.0
+
+### Minor Changes
+
+- feat: EXT-19 re-anchored — a timed fault counts from the trigger's answer, and the harness heals it by the adapter's heal(arm) and the Host Protocol's heal request (founder 2026-12-29, flmnt 8d0d7813; flmnt e980a9f5, "Re-anchor `for` (Recommended)") ([#47](https://github.com/mmmnt/feature/issues/47))
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-analyze@0.21.0
+  - @mmmnt/feat-core@0.21.0
+  - @mmmnt/feat-derive@0.21.0
+  - @mmmnt/feat-emit-ts@0.21.0
+  - @mmmnt/feat-runner@0.21.0
+  - @mmmnt/feat-runtime@0.21.0
+  - @mmmnt/feat-types@0.21.0
+
 ## 0.20.0
 
 ### Minor Changes
