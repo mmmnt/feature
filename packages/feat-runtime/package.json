@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@mmmnt/feat-types": "workspace:^",
-    "ajv": "^8.17.0",
+    "ajv": "^8.21.0",
     "ajv-formats": "^3.0.0"
   },
   "devDependencies": {
