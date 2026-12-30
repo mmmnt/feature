@@ -1,0 +1,26 @@
+diff --git a/feat.config.json b/feat.config.json
+index 5dca707..b4469cb 100644
+--- a/feat.config.json
++++ b/feat.config.json
+@@ -94,6 +94,10 @@
+         "module": "adapters/stdio-jsonrpc/fixtures/arm-fault.mjs",
+         "export": "armFault"
+       },
++      "SettleResponse": {
++        "module": "adapters/stdio-jsonrpc/fixtures/settle-response.mjs",
++        "export": "settleResponse"
++      },
+       "ProbeFaultProxy": {
+         "module": "adapters/fault-proxy/fixtures/probe.mjs",
+         "export": "probe"
+@@ -226,6 +230,10 @@
+         "module": "packages/feature/fixtures/lint-probe.mjs",
+         "export": "lintFaultLines"
+       },
++      "LintSettleLines": {
++        "module": "packages/feature/fixtures/lint-probe.mjs",
++        "export": "lintSettleLines"
++      },
+       "Tokenize": {
+         "module": "packages/feat-grammar/fixtures/probe.mjs",
+         "export": "tokenize"
