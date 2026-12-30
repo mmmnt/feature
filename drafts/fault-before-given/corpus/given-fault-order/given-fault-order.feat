@@ -1,0 +1,63 @@
+feat 1.0
+
+# Corpus exemplar #23 — a fault armed in written order among the given's steps (ADR-0023 D3 and ADR-0025 decision 1,
+# as amended by drafts/fault-before-given). A fault line written before a seed or an execute line is armed at that
+# point, so the execute after it runs under the fault: here a delivery is handed while the store refuses every append,
+# its attempts are spent, and it is held, which is the state the stimulus meets. The fault stays armed through the
+# trigger as its count says (`until reset`: the whole case). The given's effects are never captured: the capture
+# window still opens after the last given step. The IR records the fault lines in `given.order` beside the seed and
+# execute lines, but only in a given where some fault line is written before a seed or an execute line; a given whose
+# fault lines all follow its steps (the second scenario) has the IR it had before, and its faults arm after every step.
+
+spec SPEC-DLV-001 "ReleaseDelivery of a delivery held while the store was down"
+context Deliveries
+aggregate Delivery
+type command
+status agreed
+
+construct:
+  handler at features/release-delivery/handler.ts
+  touches features/release-delivery/**
+
+enforce:
+  record DeliveryReleased and run a held delivery again with its whole budget
+  hold a delivery again once its attempts are spent
+  retry a read once when the store does not answer it
+  rejects DELIVERY_NOT_HELD when the delivery is not held
+
+contract:
+  input HandInput
+  input ReleaseInput
+  response Release
+  event DeliveryEvent
+  error Refusal
+
+scenario "a delivery handed while the store refuses appends is held, and released it is held again":
+  given:
+    The delivery's entry is history. The store refuses every append, so the delivery spends its attempts and is held.
+    seed eventStore [ EntryAppended with DeliveryEvent { delivery: "d-1" } ]
+    fault eventStore AppendToStream Unavailable until reset
+    execute HandDelivery { delivery: "d-1" }
+  when: ReleaseDelivery { delivery: "d-1" }
+  predict success:
+    response 202 Release { delivery: @when.delivery, state: "held" }
+    eventStore has []
+
+scenario "a fault written after every given step is armed after them, as before":
+  given:
+    execute HandDelivery { delivery: "d-2" }
+    fault eventStore AppendToStream Unavailable once
+  when: ReleaseDelivery { delivery: "d-2" }
+  predict rejection DELIVERY_NOT_HELD:
+    response 404 Refusal { code: "DELIVERY_NOT_HELD", message: any string }
+    eventStore has []
+
+scenario "faults before and after an execute are each armed where they are written":
+  given:
+    fault eventStore AppendToStream Unavailable times 5
+    execute HandDelivery { delivery: "d-3" }
+    fault eventStore ReadStream Unavailable once
+  when: ReleaseDelivery { delivery: "d-3" }
+  predict success:
+    response 202 Release { delivery: @when.delivery, state: "delivered" }
+    eventStore has [ DeliveryReleased with DeliveryEvent { delivery: @when.delivery } ]

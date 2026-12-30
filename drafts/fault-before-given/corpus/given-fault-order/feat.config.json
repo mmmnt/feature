@@ -1,0 +1,16 @@
+{
+  "featVersion": "1.0",
+  "schemas": { "adapter": "@mmmnt/feat-schema-json" },
+  "response": {
+    "adapter": "@mmmnt/feat-adapter-handler",
+    "commands": {
+      "HandDelivery": { "module": "features/hand-delivery/handler.ts", "export": "handDelivery" },
+      "ReleaseDelivery": { "module": "features/release-delivery/handler.ts", "export": "releaseDelivery" }
+    }
+  },
+  "services": {
+    "eventStore": { "adapter": "@mmmnt/feat-adapter-memory", "consistency": "strong" }
+  },
+  "specs": { "dir": ".", "pattern": "*.feat", "contractPattern": "*.contract.json", "outputPattern": "{name}.test.ts" },
+  "report": { "format": ["console"] }
+}

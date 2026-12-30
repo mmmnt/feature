@@ -1,0 +1,256 @@
+{
+  "featVersion": "1.0",
+  "identity": {
+    "id": "SPEC-DLV-001",
+    "name": "ReleaseDelivery of a delivery held while the store was down",
+    "context": "Deliveries",
+    "aggregate": "Delivery",
+    "type": "command",
+    "status": "agreed"
+  },
+  "construct": [
+    {
+      "kind": "handler",
+      "path": "features/release-delivery/handler.ts"
+    },
+    {
+      "kind": "touches",
+      "glob": "features/release-delivery/**"
+    }
+  ],
+  "enforce": [
+    {
+      "kind": "constraint",
+      "text": "record DeliveryReleased and run a held delivery again with its whole budget"
+    },
+    {
+      "kind": "constraint",
+      "text": "hold a delivery again once its attempts are spent"
+    },
+    {
+      "kind": "constraint",
+      "text": "retry a read once when the store does not answer it"
+    },
+    {
+      "kind": "rejects",
+      "rejectionId": "DELIVERY_NOT_HELD",
+      "text": "the delivery is not held"
+    }
+  ],
+  "contract": [
+    {
+      "kind": "input",
+      "schemaName": "HandInput"
+    },
+    {
+      "kind": "input",
+      "schemaName": "ReleaseInput"
+    },
+    {
+      "kind": "response",
+      "schemaName": "Release"
+    },
+    {
+      "kind": "event",
+      "schemaName": "DeliveryEvent"
+    },
+    {
+      "kind": "error",
+      "schemaName": "Refusal"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "a delivery handed while the store refuses appends is held, and released it is held again",
+      "given": {
+        "context": [
+          "The delivery's entry is history. The store refuses every append, so the delivery spends its attempts and is held."
+        ],
+        "seeds": [
+          {
+            "service": "eventStore",
+            "records": [
+              {
+                "type": "EntryAppended",
+                "schemaName": "DeliveryEvent",
+                "values": {
+                  "delivery": "d-1"
+                }
+              }
+            ]
+          }
+        ],
+        "faults": [
+          {
+            "service": "eventStore",
+            "operation": "AppendToStream",
+            "fault": "Unavailable",
+            "times": "reset"
+          }
+        ],
+        "executes": [
+          {
+            "command": "HandDelivery",
+            "payload": {
+              "delivery": "d-1"
+            }
+          }
+        ],
+        "order": [
+          "seed",
+          "fault",
+          "execute"
+        ]
+      },
+      "when": {
+        "command": "ReleaseDelivery",
+        "payload": {
+          "delivery": "d-1"
+        }
+      },
+      "prediction": {
+        "type": "success",
+        "response": {
+          "status": 202,
+          "schemaName": "Release",
+          "valueBlock": {
+            "delivery": {
+              "matcher": "whenRef",
+              "path": "delivery"
+            },
+            "state": {
+              "matcher": "literal",
+              "value": "held"
+            }
+          }
+        },
+        "services": {
+          "eventStore": {
+            "records": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a fault written after every given step is armed after them, as before",
+      "given": {
+        "executes": [
+          {
+            "command": "HandDelivery",
+            "payload": {
+              "delivery": "d-2"
+            }
+          }
+        ],
+        "faults": [
+          {
+            "service": "eventStore",
+            "operation": "AppendToStream",
+            "fault": "Unavailable",
+            "times": 1
+          }
+        ]
+      },
+      "when": {
+        "command": "ReleaseDelivery",
+        "payload": {
+          "delivery": "d-2"
+        }
+      },
+      "prediction": {
+        "type": "rejection",
+        "rejectionId": "DELIVERY_NOT_HELD",
+        "response": {
+          "status": 404,
+          "schemaName": "Refusal",
+          "valueBlock": {
+            "code": {
+              "matcher": "literal",
+              "value": "DELIVERY_NOT_HELD"
+            },
+            "message": {
+              "matcher": "any",
+              "ofType": "string"
+            }
+          }
+        },
+        "services": {
+          "eventStore": {
+            "records": []
+          }
+        }
+      }
+    },
+    {
+      "name": "faults before and after an execute are each armed where they are written",
+      "given": {
+        "faults": [
+          {
+            "service": "eventStore",
+            "operation": "AppendToStream",
+            "fault": "Unavailable",
+            "times": 5
+          },
+          {
+            "service": "eventStore",
+            "operation": "ReadStream",
+            "fault": "Unavailable",
+            "times": 1
+          }
+        ],
+        "executes": [
+          {
+            "command": "HandDelivery",
+            "payload": {
+              "delivery": "d-3"
+            }
+          }
+        ],
+        "order": [
+          "fault",
+          "execute",
+          "fault"
+        ]
+      },
+      "when": {
+        "command": "ReleaseDelivery",
+        "payload": {
+          "delivery": "d-3"
+        }
+      },
+      "prediction": {
+        "type": "success",
+        "response": {
+          "status": 202,
+          "schemaName": "Release",
+          "valueBlock": {
+            "delivery": {
+              "matcher": "whenRef",
+              "path": "delivery"
+            },
+            "state": {
+              "matcher": "literal",
+              "value": "delivered"
+            }
+          }
+        },
+        "services": {
+          "eventStore": {
+            "records": [
+              {
+                "type": "DeliveryReleased",
+                "schemaName": "DeliveryEvent",
+                "valueBlock": {
+                  "delivery": {
+                    "matcher": "whenRef",
+                    "path": "delivery"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
