@@ -1,5 +1,12 @@
 # @mmmnt/feat-runtime
 
+## 0.22.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-types@0.22.0
+
 ## 0.21.0
 
 ### Patch Changes

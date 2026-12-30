@@ -1,5 +1,13 @@
 # @mmmnt/feat-adapter-kms
 
+## 0.22.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-fault-proxy@0.22.0
+  - @mmmnt/feat-types@0.22.0
+
 ## 0.21.0
 
 ### Patch Changes
