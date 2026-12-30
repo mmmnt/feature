@@ -1,0 +1,33 @@
+{
+  "$schema": "https://feat.dev/schemas/contract.json",
+  "specId": "SPEC-DLV-001",
+  "schemas": {
+    "HandInput": {
+      "type": "object",
+      "required": ["delivery"],
+      "additionalProperties": false,
+      "properties": { "delivery": { "type": "string", "minLength": 1 } }
+    },
+    "ReleaseInput": {
+      "type": "object",
+      "required": ["delivery"],
+      "additionalProperties": false,
+      "properties": { "delivery": { "type": "string", "minLength": 1 } }
+    },
+    "Release": {
+      "type": "object",
+      "required": ["delivery", "state"],
+      "properties": { "delivery": { "type": "string" }, "state": { "enum": ["held", "delivered"] } }
+    },
+    "DeliveryEvent": {
+      "type": "object",
+      "required": ["delivery"],
+      "properties": { "delivery": { "type": "string" } }
+    },
+    "Refusal": {
+      "type": "object",
+      "required": ["code"],
+      "properties": { "code": { "type": "string" }, "message": { "type": "string" } }
+    }
+  }
+}

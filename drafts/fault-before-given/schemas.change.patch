@@ -1,0 +1,22 @@
+diff --git a/schemas/builtspec.schema.json b/schemas/builtspec.schema.json
+index 00f6d69..a555adf 100644
+--- a/schemas/builtspec.schema.json
++++ b/schemas/builtspec.schema.json
+@@ -532,14 +532,14 @@
+         },
+         "order": {
+           "type": "array",
+-          "description": "The kinds of the given's seed and execute lines in written order (ADR-0025): the n-th \"seed\" is seeds[n], the n-th \"execute\" is executes[n]. Present only when the given has both kinds; absent, the seeds run, then the executes.",
++          "description": "The kinds of the given's seed, execute and fault lines in written order (ADR-0025, ADR-0023 amendment \"Faults in written order\"): the n-th \"seed\" is seeds[n], the n-th \"execute\" is executes[n], the n-th \"fault\" is faults[n]. Present when the given has both seeds and executes, or when a fault line is written before a seed or an execute line. It holds \"fault\" entries only in the second case, and then one per fault line; without them every fault is armed after every seed and execute. Absent, the seeds run, then the executes, then the faults are armed.",
+           "items": {
+-            "enum": ["seed", "execute"]
++            "enum": ["seed", "execute", "fault"]
+           }
+         },
+         "faults": {
+           "type": "array",
+-          "description": "Logical faults the named service's adapter arms as preconditions, in written order (ADR-0023). Armed after every seed and execute, before the capture window.",
++          "description": "Logical faults the named service's adapter arms as preconditions, in written order (ADR-0023). Armed at their place in given.order when it names them, otherwise after every seed and execute; always before the capture window.",
+           "items": {
+             "$ref": "#/definitions/fault"
+           }
