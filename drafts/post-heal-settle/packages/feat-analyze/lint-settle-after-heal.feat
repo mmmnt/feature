@@ -1,0 +1,90 @@
+feat 1.0
+
+# SPEC-ANL-003 (NEW; draft, drafts/post-heal-settle/RULINGS.md) — the lint half of the post-heal settle (SPEC-RT-018):
+# a spec that heals a timed fault, linted under a config with a response adapter that declares nothing about what
+# the system does after it answers, is a finding, so a missing wait is never a silent pass.
+#
+# Why lint and not the runtime: whether a system schedules work after its answer is a fact about the system, which
+# only the config author can state, and lint is where a config and a spec meet before anything runs. A config states
+# it with `response.settleAfterHeal`: a bound in milliseconds (the harness then waits for the response adapter to
+# settle, SPEC-RT-018) or false (the system schedules nothing after it answers; the harness asks nothing). Each tier's
+# config states it for itself, so a unit-tier config whose host is every store may say false while the integration
+# tier declares a bound.
+#
+# The rule (packages/feat-analyze lintSettleAfterHeal(spec, config), run by `feat lint` beside lintFaultOverlap, the
+# config being the one `feat lint -c` reads): for each scenario whose given has at least one timed fault (a fault with
+# forMs), when the config has a `response` and its `settleAfterHeal` is absent, one finding at the scenario's first
+# timed fault, an ERROR (feat lint exits 1; RULINGS PS-Q3 asks error or warning). A config with no response is not
+# checked: nothing could settle, and SPEC-RT-018 asks nothing.
+#
+# Driven through `feat lint` itself, as SPEC-ANL-002 drives it: the probe `LintSettleLines { faults, settleAfterHeal }`
+# (packages/feature/fixtures/lint-probe.mjs, beside SPEC-ANL-002's LintFaultLines) writes, in a throwaway directory
+# under the OS temp dir, a feat.config.json declaring the services `store` and `graph`, one command `Ping`, and
+# response.settleAfterHeal only when the input carries it; a spec `specs/s.feat` with its contract whose one scenario
+# is named "s" and whose given is the input's fault lines as written; runs `feat lint` there and removes the
+# directory. It answers as LintFaultLines does: exit 0 is `OK LintRun { exit, errors }`; any other exit is
+# `ERR LintRefusal { code, exit, errors, finding }`.
+#
+# Consequence for SPEC-ANL-002 (stated, not changed here): its probe's written config gains `"settleAfterHeal": false`,
+# so its scenarios keep linting only for FAULT_OVERLAP. One sentence of its header changes on agreement.
+
+spec SPEC-ANL-003 "Lint: a timed fault under a config that does not say what happens after the heal"
+context Toolchain
+aggregate Analyze
+type infrastructure
+status draft
+
+construct:
+  handler at packages/feat-analyze/src/index.ts
+  touches packages/feat-analyze/**
+  touches packages/feature/src/commands/lint.ts
+  touches packages/feature/fixtures/lint-probe.mjs
+  needs SPEC-ANL-002
+  needs SPEC-RT-018
+  lintSettleAfterHeal(spec, config) returns one Finding { level: "error", message } per scenario with a timed fault
+  under a config whose response declares no settleAfterHeal:
+  "error [SETTLE_UNDECLARED]: scenario \"<name>\" › fault <i> (<service> <Operation> <Fault>) is healed after the
+  trigger answers, and the config declares no response.settleAfterHeal; declare a bound in milliseconds to wait for
+  work the system still has scheduled after the heal, or false if it schedules none (SPEC-RT-018)".
+  feat lint prints each finding under its spec and counts it as an error.
+
+enforce:
+  check every scenario with a timed fault against the config's response.settleAfterHeal
+  rejects SETTLE_UNDECLARED when a scenario has a timed fault and the config has a response that declares no settleAfterHeal
+  report one finding per scenario, at its first timed fault
+  pass a scenario whose config declares a settle bound or false, and a scenario with no timed fault
+
+contract:
+  input LintSettleLinesInput
+  response LintRun
+  error LintRefusal
+
+scenario "a timed fault under a config that declares nothing about the heal is an error":
+  when: LintSettleLines { faults: ["fault graph Connection Partition for 1500ms"] }
+  predict rejection SETTLE_UNDECLARED:
+    response ERR LintRefusal { code: "SETTLE_UNDECLARED", exit: 1, errors: 1, finding: "error [SETTLE_UNDECLARED]: scenario \"s\" › fault 1 (graph Connection Partition) is healed after the trigger answers, and the config declares no response.settleAfterHeal; declare a bound in milliseconds to wait for work the system still has scheduled after the heal, or false if it schedules none (SPEC-RT-018)" }
+    filesystem has []
+
+scenario "the finding names the scenario's first timed fault, once":
+  when: LintSettleLines { faults: ["fault store AppendToStream NotLeader once", "fault graph Connection Partition for 1500ms", "fault store AppendToStream Flaky for 2s"] }
+  predict rejection SETTLE_UNDECLARED:
+    response ERR LintRefusal { code: "SETTLE_UNDECLARED", exit: 1, errors: 1, finding: "error [SETTLE_UNDECLARED]: scenario \"s\" › fault 2 (graph Connection Partition) is healed after the trigger answers, and the config declares no response.settleAfterHeal; declare a bound in milliseconds to wait for work the system still has scheduled after the heal, or false if it schedules none (SPEC-RT-018)" }
+    filesystem has []
+
+scenario "a config that declares a settle bound passes":
+  when: LintSettleLines { faults: ["fault graph Connection Partition for 1500ms"], settleAfterHeal: 10000 }
+  predict success:
+    response OK LintRun { exit: 0, errors: 0 }
+    filesystem has []
+
+scenario "a config that declares the system schedules nothing passes":
+  when: LintSettleLines { faults: ["fault graph Connection Partition for 1500ms"], settleAfterHeal: false }
+  predict success:
+    response OK LintRun { exit: 0, errors: 0 }
+    filesystem has []
+
+scenario "a scenario with no timed fault needs no declaration":
+  when: LintSettleLines { faults: ["fault graph Connection Partition until reset"] }
+  predict success:
+    response OK LintRun { exit: 0, errors: 0 }
+    filesystem has []

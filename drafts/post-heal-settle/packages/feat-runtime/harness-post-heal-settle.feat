@@ -1,0 +1,177 @@
+feat 1.0
+
+# SPEC-RT-018 (NEW; draft, drafts/post-heal-settle/RULINGS.md) — after a timed fault heals, the harness asks the
+# response adapter to settle the work the system under test still has in flight or scheduled, within a bound the
+# config declares, before any capture closes.
+#
+# THE GAP. Since 0.21.0 (SPEC-RT-003 as re-anchored, flmnt e980a9f5, founder 8d0d7813) the harness heals a timed fault
+# forMs after the trigger answered, then runs awaitConvergence and stopCapture on every service
+# (packages/feat-runtime/src/harness.ts, the heal block and the two calls after it). A system that retries on its own
+# backoff after it answered (a write whose fold failed answers 503, and the system folds again 1 s, 2 s, 4 s later)
+# lands its retry after the heal, on a timer inside the system. No store adapter can see that timer: a strong service
+# is captured at once, and an eventual one is fenced by its adapter's settle(), which vouches only for what the system
+# has already written (ADR-0021's stated boundary: "writes a system starts after its handler returned are outside any
+# fence"). The capture closes before the retry lands, and the predicted records are reported missing. Only the
+# system itself knows what it has scheduled, and the one part of the harness that speaks to the system is the
+# response adapter (for a stdio response host, the host process).
+#
+# THE RULE. A config declares `response.settleAfterHeal`: a whole number of milliseconds (the bound) or false (the
+# system schedules nothing after it answers). With a bound declared, in a case with at least one timed fault, once
+# every heal has answered the harness calls the response adapter's settle(boundMs) exactly once, and races it against
+# the same bound on the injected clock. true is the adapter's word that the system has nothing left in flight or
+# scheduled; the harness then runs awaitConvergence and stopCapture as today. false, or no answer when the bound is up,
+# fails the case with SETTLE_TIMEOUT naming the response adapter; it never passes. An adapter with no settle() is
+# refused at preflight, SETTLE_UNSUPPORTED, before any effect; an adapter whose settle() rejects with code
+# SETTLE_UNSUPPORTED (a stdio host that serves no settle for the response role, SPEC-RPC-001 as amended here) fails the
+# case with SETTLE_UNSUPPORTED. With false declared, or nothing declared, the harness asks nothing, exactly as today
+# (an undeclared key is the lint's business, SPEC-ANL-003, not the runtime's). A case with no timed fault asks
+# nothing. A trigger that throws heals nothing (SPEC-RT-003 Q4 (b)) and so asks nothing.
+#
+# Order, extending SPEC-RT-003's: preflight -> reset -> seeds -> given executes -> arm -> startCapture -> trigger ->
+# heals (answer + forMs) -> settle(response, boundMs) -> awaitConvergence -> stopCapture -> firedFaults -> diff.
+# The settle request is sent only after every heal has answered, so it never queues behind or ahead of a heal on a
+# host that serves its stdin in order, and nothing else is sent to the host while it is outstanding.
+#
+# Violation texts: "SETTLE_TIMEOUT: <anchor> › response: the response adapter (<response.adapter>) did not settle
+# within <n>ms after the heal" and "SETTLE_UNSUPPORTED: <anchor> › response: the response adapter
+# (<response.adapter>) serves no settle: <the adapter's message>". The preflight refusal is a
+# HarnessConfigurationError SETTLE_UNSUPPORTED, service "response", whose detail says "settle".
+#
+# Driven through SPEC-RT-002's probe (`RunHarnessCase { config, cases }`) and its stub, extended: the response stub's
+# invoke.settle offers settle(boundMs), noted settle:response/<boundMs> when it is CALLED; "pending" answers true once
+# every pending further append (Ping { then }) has been made; "false" answers false at once; "hang" never answers;
+# "unsupported" rejects with an Error whose code is SETTLE_UNSUPPORTED; absent leaves settle() out. Fixture configs
+# (all: SPEC-RT-003's fault.config.json catalog, service `store` strong, observed): fault-settle.config.json
+# (settleAfterHeal 5000, settle "pending"), fault-settle-off.config.json (settleAfterHeal false, settle "pending"),
+# fault-settle-absent.config.json (settleAfterHeal 5000, no settle), fault-settle-unsupported.config.json
+# (settleAfterHeal 5000, settle "unsupported"), fault-settle-hang.config.json (settleAfterHeal 500, settle "hang"),
+# fault-settle-false.config.json (settleAfterHeal 5000, settle "false"). The probe's manual clock fires the bound as it
+# fires a heal: in the order waits fall due.
+
+spec SPEC-RT-018 "Harness: settle the system's scheduled work after a heal"
+context Toolchain
+aggregate Runtime
+type infrastructure
+status draft
+
+construct:
+  handler at packages/feat-runtime/src/harness.ts
+  touches packages/feat-runtime/**
+  touches packages/feat-types/**
+  touches schemas/feat.config.schema.json
+  needs SPEC-RT-003
+  Types (feat-types): ResponseConfig gains `settleAfterHeal?: number | false` (a whole number of milliseconds, at
+  least 1); FeatResponseAdapter gains `settle?(boundMs: number): Promise<boolean>`, true only when the system under
+  test has nothing in flight or scheduled. The config schema admits response.settleAfterHeal as an integer >= 1 or
+  false; loadConfig refuses anything else as it refuses a malformed convergenceTimeout.
+  Preflight, in the same first step as SPEC-RT-003's checks and before any adapter call: a case with a timed fault,
+  under a config whose response.settleAfterHeal is a number, needs a response adapter with settle(), else throw
+  HarnessConfigurationError SETTLE_UNSUPPORTED with service "response".
+  After every timed fault's heal(arm) has answered, and only when the case has a timed fault and the config declares
+  a number: call response.settle(settleAfterHeal) once, raced against settleAfterHeal on the injected Clock (the
+  timer cleared when settle answers first). true: continue. false, or the bound first: add the violation
+  SETTLE_TIMEOUT. A rejection whose code is SETTLE_UNSUPPORTED: add the violation SETTLE_UNSUPPORTED. Any other
+  rejection propagates as a trigger error does. In every one of these outcomes awaitConvergence, stopCapture and
+  firedFaults still run, so the window always closes and every violation is reported together.
+
+enforce:
+  check that a response adapter can settle before any adapter call, whenever a case has a timed fault and the config declares a settle bound
+  rejects SETTLE_UNSUPPORTED when the config declares response.settleAfterHeal as a number and the response adapter has no settle method
+  ask the response adapter to settle once, with the declared bound, after every heal has answered and before the convergence wait and any capture closes
+  ask nothing when the case has no timed fault, or when the config declares settleAfterHeal false or nothing
+  rejects CASE_THREW when the trigger throws before it answers, and the response adapter is asked nothing
+  fail the case with SETTLE_TIMEOUT when the response adapter answers false or does not answer within the bound, naming the response adapter
+  fail the case with SETTLE_UNSUPPORTED when the response adapter's settle rejects with code SETTLE_UNSUPPORTED, naming the response adapter
+
+contract:
+  input RunInput
+  response RunResult
+  error HarnessError
+
+scenario "after a timed fault heals, the harness waits for the response adapter to settle the system's scheduled retry before any capture closes":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-settle.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1, then: { waitMs: 2500, appends: 1 } } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky heal:store=AppendToStream/Flaky settle:response/5000 consume:store=AppendToStream:ok stop:store fired:store", armedDetail: absent, readHint: absent, violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "a case with no timed fault asks the response adapter nothing":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-settle.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "NotLeader", times: "reset" } ] }, when: { command: "Ping", payload: { appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store arm:store=AppendToStream/NotLeader/reset start:store invoke:Ping consume:store=AppendToStream:NotLeader stop:store fired:store", armedDetail: absent, readHint: absent, violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "a config that declares settleAfterHeal false asks nothing after the heal":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-settle-off.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky heal:store=AppendToStream/Flaky stop:store fired:store", armedDetail: absent, readHint: absent, violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "a trigger that throws asks the response adapter nothing":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-settle.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1, throws: true } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict rejection CASE_THREW:
+    response ERR HarnessError { code: "CASE_THREW", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky", service: absent, detail: matching "threw" }
+    filesystem has []
+
+scenario "a declared settle bound on a response adapter with no settle is refused before any effect":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-settle-absent.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { appends: 1 } } ], faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict rejection SETTLE_UNSUPPORTED:
+    response ERR HarnessError { code: "SETTLE_UNSUPPORTED", calls: "", service: "response", detail: matching "settle" }
+    filesystem has []
+
+scenario "a response adapter that serves no settle fails the case naming it, and the window still closes":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-settle-unsupported.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult partial { outcome: "failed", violationCodes: "SETTLE_UNSUPPORTED", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky heal:store=AppendToStream/Flaky settle:response/5000 stop:store fired:store" }
+    filesystem has []
+
+scenario "a response adapter that does not settle within the bound fails the case, never passes":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-settle-hang.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult partial { outcome: "failed", violationCodes: "SETTLE_TIMEOUT", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky heal:store=AppendToStream/Flaky settle:response/500 stop:store fired:store" }
+    filesystem has []
+
+scenario "a response adapter that answers it could not settle fails the case":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/fault-settle-false.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { faults: [ { service: "store", operation: "AppendToStream", fault: "Flaky", times: "reset", forMs: 1500 } ] }, when: { command: "Ping", payload: { appends: 1 } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult partial { outcome: "failed", violationCodes: "SETTLE_TIMEOUT", calls: "reset:store arm:store=AppendToStream/Flaky/for1500 start:store invoke:Ping consume:store=AppendToStream:Flaky heal:store=AppendToStream/Flaky settle:response/5000 stop:store fired:store" }
+    filesystem has []

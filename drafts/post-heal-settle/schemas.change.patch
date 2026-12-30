@@ -1,0 +1,63 @@
+diff --git a/adapters/stdio-jsonrpc/schemas/feat-host-protocol.schema.json b/adapters/stdio-jsonrpc/schemas/feat-host-protocol.schema.json
+index 07cdb17..bf8c625 100644
+--- a/adapters/stdio-jsonrpc/schemas/feat-host-protocol.schema.json
++++ b/adapters/stdio-jsonrpc/schemas/feat-host-protocol.schema.json
+@@ -238,7 +238,18 @@
+           "jsonrpc": { "const": "2.0" },
+           "id": { "$ref": "#/definitions/id" },
+           "method": { "const": "settle" },
+-          "params": { "$ref": "#/definitions/serviceOnly" }
++          "params": {
++            "type": "object",
++            "required": ["service"],
++            "additionalProperties": false,
++            "description": "For a store service (ADR-0021): true only when everything the scenario has written is visible to stopCapture. For the response role (service \"response\", SPEC-RT-018), sent only with boundMs, after a timed fault has healed: true once the system under test has nothing in flight or scheduled, false once boundMs has passed without that; the host answers within boundMs either way. Optional: the adapter sends a response-role settle only when the config declares response.settleAfterHeal, so a host that serves none never receives it unless its config says it does.",
++            "properties": {
++              "service": { "$ref": "#/definitions/service" },
++              "boundMs": { "type": "integer", "minimum": 1 }
++            },
++            "if": { "required": ["boundMs"] },
++            "then": { "properties": { "service": { "const": "response" } } }
++          }
+         }
+       },
+       "read": {
+diff --git a/schemas/feat-host-protocol.schema.json b/schemas/feat-host-protocol.schema.json
+index 07cdb17..bf8c625 100644
+--- a/schemas/feat-host-protocol.schema.json
++++ b/schemas/feat-host-protocol.schema.json
+@@ -238,7 +238,18 @@
+           "jsonrpc": { "const": "2.0" },
+           "id": { "$ref": "#/definitions/id" },
+           "method": { "const": "settle" },
+-          "params": { "$ref": "#/definitions/serviceOnly" }
++          "params": {
++            "type": "object",
++            "required": ["service"],
++            "additionalProperties": false,
++            "description": "For a store service (ADR-0021): true only when everything the scenario has written is visible to stopCapture. For the response role (service \"response\", SPEC-RT-018), sent only with boundMs, after a timed fault has healed: true once the system under test has nothing in flight or scheduled, false once boundMs has passed without that; the host answers within boundMs either way. Optional: the adapter sends a response-role settle only when the config declares response.settleAfterHeal, so a host that serves none never receives it unless its config says it does.",
++            "properties": {
++              "service": { "$ref": "#/definitions/service" },
++              "boundMs": { "type": "integer", "minimum": 1 }
++            },
++            "if": { "required": ["boundMs"] },
++            "then": { "properties": { "service": { "const": "response" } } }
++          }
+         }
+       },
+       "read": {
+diff --git a/schemas/feat.config.schema.json b/schemas/feat.config.schema.json
+index 01ee6a0..9210a8b 100644
+--- a/schemas/feat.config.schema.json
++++ b/schemas/feat.config.schema.json
+@@ -54,6 +54,10 @@
+             "additionalProperties": true
+           }
+         },
++        "settleAfterHeal": {
++          "description": "SPEC-RT-018: what the system under test does after it answers, for a case that heals a timed fault. A whole number of milliseconds is the bound within which the harness waits, after every heal and before any capture closes, for the response adapter to settle the work the system still has in flight or scheduled; false states that the system schedules nothing after it answers, and the harness asks nothing. Absent: feat lint reports SETTLE_UNDECLARED for a spec with a timed fault (SPEC-ANL-003).",
++          "oneOf": [{ "type": "integer", "minimum": 1 }, { "const": false }]
++        },
+         "actors": {
+           "type": "object",
+           "description": "Actor registry (ADR-0012): named actors with adapter-specific auth material (HTTP: headers/token; handler: context object). 'default' names the actor used when a trigger has no as-clause; 'anonymous' is reserved (unauthenticated) and never declared. Closed actor space — validated at parse time.",
