@@ -45,7 +45,7 @@ construct:
   needs SPEC-RT-002
   For each delivery of a case, in order and inside the capture window: the target `response` is the response
   adapter, any other target is the configured service of that key. Call the target's deliver(event, payload)
-  with the payload after its @given.response references resolve. A target without deliver(), or `response`
+  with the payload after its @given references resolve (both forms, SPEC-RT-009). A target without deliver(), or `response`
   with no response adapter configured, throws HarnessConfigurationError DELIVER_UNSUPPORTED carrying the
   target as service, before any later delivery and before the capture window closes. ADR-0037: when the target is
   response and its deliver() answers a response, that answer becomes the case's captured response (the last such

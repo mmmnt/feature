@@ -24,6 +24,34 @@ feat 1.0
 # Unchanged: the clock first, the resets, the preflight checks, the faults armed after every given step
 # and before the capture window (SPEC-RT-003), the anchors `given › seed[i]` and `given › execute[i]`.
 #
+# AMENDMENT (ADR-0028 amendment; requested by flmnt, agreed by the founder 2026-12-31, "yes", GI-Q1 to GI-Q5 as
+# recommended in drafts/given-index-input/RULINGS.md): an indexed given reference in a payload.
+# ADR-0028 made `@given[i].response.<path>` a matcher in a prediction, and left the input side as it was: a setup
+# execute, the `when:` and a delivery resolve only `@given.response.<path>`, the most recent execute's answer. The
+# runtime already keeps every given execute's answer (givenBodies, for the matcher), but resolveGivenRefs reads only
+# the last, so the quoted string "@given[0].response.code" in a payload is not a reference today: it is sent to the
+# system as written, the silent pass-through resolveGivenRefs was written to end. A consumer's scenario creates an
+# invite in given execute 0, uses its code in given execute 1, and must send the same code again in the trigger.
+#
+# WHAT THE AMENDMENT CHANGES (and nothing else):
+#  5. In the payload of a given execute, of the `when:` and of each delivery, a string that is exactly
+#     `@given[i].response.<path>` is replaced by the value at <path> in the response body of the given's i-th
+#     execute, 0-based, counting executes only, in written order: the index the matcher uses (ADR-0028, SPEC-RT-012).
+#     `@given.response.<path>` keeps reading the most recent execute before the payload, as today.
+#  6. A reference that cannot resolve fails the case before the call that carries it is made, with a plain Error
+#     naming the anchor, as the unindexed form does today (CASE_THREW at the probe): an index naming an execute that
+#     has not run before that payload (a later execute of the given, or one past its last), or a path absent on that
+#     execute's body. The call is never made with the reference unresolved.
+# Unchanged by the amendment: the unindexed form, the moment each payload is resolved (a given execute's just before
+# it is invoked, the trigger's and each delivery's inside the capture window, before the invoke or delivery), the
+# seeds (never resolved), the matcher, the parser (payload strings are data; lint and generate do not read them).
+#
+# The response stub (fixtures/harness/stub.mjs) gains, for these scenarios: an invoke whose payload carries
+# `answer` answers { status: "OK", body: answer }; an invoke whose payload carries `n` is noted with "/<n>", as a
+# delivery already is. The probe (fixtures/harness/probe.mjs) turns a case string starting `ref:given` into `@given`
+# before the harness under test sees the case: the harness running THIS spec resolves an exact `@given…` string
+# anywhere in its own when payload, so a reference meant for the inner harness is written `ref:given[0].response.code`.
+#
 # Driven through the probe of SPEC-RT-002 (`RunHarnessCase { config, cases }`) with the fixture config
 # no-fault.config.json (response stub with Ping, service `store`, strong, no fault()). The calls string
 # records each seed as seed:store and each given execute as execute:Ping, in the order they reach the stubs.
@@ -49,11 +77,21 @@ construct:
   before any adapter call, an order whose count of "seed" differs from given.seeds' length or whose count of "execute" differs
   from given.executes' length, or that holds any other value, throws an Error naming the anchor.
   derive copies given.order into each derived case unchanged.
+  resolveGivenRefs takes the response bodies of the executes run so far, in written order. In a given execute's payload,
+  the when: payload and each delivery's payload, a string exactly @given[<i>].response.<path> is replaced by the value
+  at <path> in bodies[i], and @given.response.<path> by the value in the last body. Unresolvable, it throws an Error
+  before the call: "<anchor>: '<ref>' references given execute <i>, but <n> execute(s) ran before it." for an index
+  with no body, "<anchor>: '<ref>' — given execute <i>'s response has no '<path>'." for an absent path, and the
+  unindexed form's messages unchanged.
 
 enforce:
   run a case's given seeds and executes in the order the spec writes them
   run every seed and then every execute when the case carries no written order
   rejects CASE_THREW when a written order does not name each seed and each execute once, before any adapter call
+  resolve @given[i].response.<path> in a given execute's, the when's and each delivery's payload to the i-th execute's answer
+  keep resolving @given.response.<path> to the most recent execute's answer
+  rejects CASE_THREW when an indexed given reference names an execute that has not run before its payload, before that call
+  rejects CASE_THREW when an indexed given reference names a field that execute's answer lacks, before that call
 
 contract:
   input RunInput
@@ -102,4 +140,81 @@ scenario "a written order that does not name each seed and each execute once is 
   }
   predict rejection CASE_THREW:
     response ERR HarnessError { code: "CASE_THREW", calls: "", detail: matching "^c1: given\\.order" }
+    filesystem has []
+
+scenario "a given execute reads an earlier execute's answer by its index":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/no-fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { answer: { code: "c-0" } } }, { command: "Ping", payload: { answer: { code: "c-1" } } }, { command: "Ping", payload: { n: "ref:given[0].response.code" } } ] }, when: { command: "Ping", payload: {} }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store execute:Ping execute:Ping execute:Ping/c-0 start:store invoke:Ping stop:store", violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "the trigger reads a given execute's answer by its index":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/no-fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { answer: { code: "c-0" } } }, { command: "Ping", payload: { answer: { code: "c-1" } } } ] }, when: { command: "Ping", payload: { n: "ref:given[0].response.code" } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store execute:Ping execute:Ping start:store invoke:Ping/c-0 stop:store", violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "the unindexed reference still reads the most recent execute's answer":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/no-fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { answer: { code: "c-0" } } }, { command: "Ping", payload: { answer: { code: "c-1" } } } ] }, when: { command: "Ping", payload: { n: "ref:given.response.code" } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store execute:Ping execute:Ping start:store invoke:Ping/c-1 stop:store", violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "a delivery reads a given execute's answer by its index":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/deliver-both.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { answer: { code: "c-0" } } }, { command: "Ping", payload: { answer: { code: "c-1" } } } ] }, delivers: [ { event: "InviteSent", payload: { n: "ref:given[0].response.code" }, service: "store" } ], prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict success:
+    response OK RunResult { outcome: "passed", calls: "reset:store execute:Ping execute:Ping start:store deliver:store=InviteSent/c-0 stop:store", violationCodes: absent, violations: absent }
+    filesystem has []
+
+scenario "a given execute naming an execute that has not run yet is refused before it is invoked":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/no-fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { answer: { code: "c-0" } } }, { command: "Ping", payload: { n: "ref:given[1].response.code" } } ] }, when: { command: "Ping", payload: {} }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict rejection CASE_THREW:
+    response ERR HarnessError { code: "CASE_THREW", calls: "reset:store execute:Ping", detail: "c1: '@given[1].response.code' references given execute 1, but 1 execute(s) ran before it." }
+    filesystem has []
+
+scenario "a trigger naming an index past the given's executes fails before it is invoked":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/no-fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { answer: { code: "c-0" } } } ] }, when: { command: "Ping", payload: { n: "ref:given[2].response.code" } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict rejection CASE_THREW:
+    response ERR HarnessError { code: "CASE_THREW", calls: "reset:store execute:Ping start:store", detail: "c1: '@given[2].response.code' references given execute 2, but 1 execute(s) ran before it." }
+    filesystem has []
+
+scenario "an indexed reference to a field the execute's answer lacks fails before the call":
+  when: RunHarnessCase {
+    config: "packages/feat-runtime/fixtures/harness/no-fault.config.json"
+    cases: [
+      { anchor: "c1", name: "c1", given: { executes: [ { command: "Ping", payload: { answer: { code: "c-0" } } }, { command: "Ping", payload: { answer: { code: "c-1" } } } ] }, when: { command: "Ping", payload: { n: "ref:given[0].response.inviteId" } }, prediction: { type: "success", services: { store: { ordering: "ordered", records: [] } } } }
+    ]
+  }
+  predict rejection CASE_THREW:
+    response ERR HarnessError { code: "CASE_THREW", calls: "reset:store execute:Ping execute:Ping start:store", detail: "c1: '@given[0].response.inviteId' — given execute 0's response has no 'inviteId'." }
     filesystem has []

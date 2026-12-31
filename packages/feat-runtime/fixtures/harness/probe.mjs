@@ -37,6 +37,10 @@ function manualClock() {
   };
 }
 
+// A case writes a given reference as `ref:given…`: the harness running the spec that drives this probe resolves an
+// exact `@given…` string anywhere in its own when payload, so the probe restores the `@` before the harness under test sees it.
+const unref = (v) => typeof v === "string" ? v.replace(/^ref:given/, "@given") : Array.isArray(v) ? v.map(unref) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unref(x)])) : v;
+
 export async function runCases(input) {
   const clock = manualClock();
   globalThis.__featHarnessProbe = { calls: [], readHint: undefined, clock };
@@ -45,7 +49,7 @@ export async function runCases(input) {
   let outcome = "passed";
   const violations = [];
   try {
-    for (const c of input.cases) {
+    for (const c of input.cases.map(unref)) {
       try {
         await harness.runCase(c, INLINE);
       } catch (e) {

@@ -4646,6 +4646,57 @@ const INLINE: InlineData = {
               }
             }
           }
+        },
+        {
+          "name": "a resend carries the first invite's code",
+          "given": {
+            "executes": [
+              {
+                "command": "CreateInvite",
+                "payload": {
+                  "workspace": "w-1"
+                }
+              },
+              {
+                "command": "CreateInvite",
+                "payload": {
+                  "workspace": "w-1",
+                  "resend": "@given[0].response.code"
+                }
+              }
+            ]
+          },
+          "when": {
+            "command": "CreateInvite",
+            "payload": {
+              "workspace": "w-1",
+              "resend": "@given[0].response.code"
+            }
+          },
+          "prediction": {
+            "type": "success",
+            "response": {
+              "status": 200,
+              "schemaName": "InviteReceipt",
+              "valueBlock": {
+                "code": {
+                  "matcher": "givenRef",
+                  "path": "code",
+                  "index": 0
+                },
+                "inviteId": {
+                  "matcher": "givenRef",
+                  "path": "inviteId",
+                  "index": 0
+                }
+              }
+            },
+            "services": {
+              "log": {
+                "records": []
+              }
+            }
+          }
         }
       ]
     },

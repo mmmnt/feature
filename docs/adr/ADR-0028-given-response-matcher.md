@@ -30,6 +30,31 @@ these facts in a unit test beside the spec, outside the evidence chain.
 5. A violation names the reference as written and the value it resolved to:
    `expected @given[0].response.inviteId = "…", got "…"`; under `not`, `expected not @given.response.code (= "…"), got "…"`.
 
+## Amendment: the indexed form in a payload
+
+Status: accepted. Requested by flmnt (2026-12-31); agreed by the founder 2026-12-31, verbatim "yes", GI-Q1 to GI-Q5
+as recommended (`drafts/given-index-input/RULINGS.md`).
+
+The decision above made `@given[i].response.<path>` a matcher and left the input side as it was: a payload resolves
+only `@given.response.<path>`, so the quoted string `"@given[0].response.code"` in a payload is sent to the system as
+written. A scenario that creates an invite in given execute 0, uses its code in given execute 1 and sends the same code
+again in the trigger cannot be written.
+
+6. In the payload of a given `execute`, of the `when:` and of each `deliver`, a string that is exactly
+   `@given[i].response.<path>` is replaced by the value at `<path>` in the response body of the given's i-th
+   `execute` (0-based, executes only, written order), the index decision 2 gives the matcher.
+7. In a payload the reference must name an `execute` that ran before it. An index naming a later execute or one past
+   the last, or a path absent on that body, fails the case before the call is made, with an error naming the anchor,
+   as an unresolvable `@given.response.<path>` in a payload does today. It is a failure, never a pass (decision 3),
+   and never a call made with the string unresolved.
+8. The parser and lint do not read payload strings (payloads are data), for either form; a static check of every
+   given reference, in a payload and in a prediction, is a separate question.
+
+Rejected for the amendment: counting every given line (seeds and faults too) for `i` (a seed has no answer, and the
+matcher would count differently); a bare, unquoted `@given[i]…` in a payload (a new data syntax for one reference,
+where the unindexed form is already a quoted string); sending the call and recording a violation (the system would
+receive a value the spec never meant).
+
 ## Rejected alternatives
 
 - **Named captures** (`when (capture as first): …`, `@first.code`): more general, but a second naming
