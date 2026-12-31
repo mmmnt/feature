@@ -5,6 +5,9 @@ feat 1.0
 # different code than the first (`not @given.response.code`); an indexed reference reads a named execute
 # (`@given[0].response.inviteId`). Under `random seed 42` the drawn code is a literal. The IR is
 # { matcher: "givenRef", path, index? } and given.random.
+# Amendment (ADR-0028 amendment, agreed 2026-12-31): a payload names a given execute's answer by index as a quoted string,
+# "@given[0].response.code", in a later execute and in the trigger, as "@given.response.<path>" names the last one.
+# The parser keeps the string (payloads are data); the harness resolves it before the call.
 
 spec SPEC-INV-001 "CreateInvite mints a one-use code"
 context Access
@@ -48,3 +51,12 @@ scenario "a seeded invite draws a known code":
   predict success:
     response 201 InviteReceipt { code: "ABCD-EFGH-JKLM", inviteId: any string }
     log has [ InviteCreated with InviteEvent { codeHash: any string, inviteId: any string } ]
+
+scenario "a resend carries the first invite's code":
+  given:
+    execute CreateInvite { workspace: "w-1" }
+    execute CreateInvite { workspace: "w-1", resend: "@given[0].response.code" }
+  when: CreateInvite { workspace: "w-1", resend: "@given[0].response.code" }
+  predict success:
+    response 200 InviteReceipt { code: @given[0].response.code, inviteId: @given[0].response.inviteId }
+    log has []

@@ -1,9 +1,17 @@
-# A payload names a given execute's answer by index: `@given[i].response.<path>` on the input side (draft)
+# A payload names a given execute's answer by index: `@given[i].response.<path>` on the input side (agreed)
 
-**Flip request.** Agree the SPEC-RT-009 amendment (`packages/feat-runtime/harness-given-order.feat`, in this folder at
-`status draft`), the corpus exemplar #18 amendment (`corpus/given-ref/`), and the wording in `docs.change.patch`
-(grammar reference, an ADR-0028 amendment, its index line, and one sentence of SPEC-RT-016), answering GI-Q1 to GI-Q5
-as recommended below? Status: **draft**, awaiting the founder.
+Status: **AGREED** by the founder 2026-12-31. Asked "The spec tool's earlier-step reference, with the five recommended
+answers ... Do you agree both as recommended?", the founder answered, verbatim: "yes" (flmnt decision
+ff60b323-fbb2-550d-ac8f-2e3a172cf188). GI-Q1 to GI-Q5 are answered as recommended below: (1) `i` counts the given's
+executes from 0; (2) a reference to an execute that has not run fails before the call; (3) no lint or generate check in
+this change; (4) the exact string `@given[i].response.<path>` stops being sent as written, released as a minor; (5) the
+three payload positions, given `execute`, `when:` and `deliver`, not seeds.
+
+The drafts are home: SPEC-RT-009 at `packages/feat-runtime/harness-given-order.feat` (`status agreed`), corpus
+exemplar #18 at `corpus/given-ref/`, the wording of `docs.change.patch` in `docs/grammar-reference.md`,
+`docs/adr/ADR-0028-given-response-matcher.md`, `docs/adr/README.md` and `packages/feat-runtime/harness-deliver.feat`
+(SPEC-RT-016), and `fixtures.change.patch` in `packages/feat-runtime/fixtures/harness/`. This file stays because the
+spec's header cites it.
 
 ## The gap (verified against this repository at 20bca37)
 

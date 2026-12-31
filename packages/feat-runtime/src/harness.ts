@@ -70,35 +70,41 @@ export function resolveVariables(vars: CaseVariable[], frozenClock?: string): Re
 // command to accept a caller-supplied one purely for testability) or leaving the
 // setup unreferencable. `@given.response.<path>` reads the MOST RECENT preceding
 // execute's response body, which is what a reader assumes on sight.
-const GIVEN_REF = /^@given\.response\.([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)$/;
+const GIVEN_REF = /^@given(?:\[(\d+)\])?\.response\.([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)$/;
 
 /**
- * Replace `@given.response.<path>` strings through a value tree.
+ * Replace `@given.response.<path>` and `@given[i].response.<path>` strings through a value tree.
  *
  * Fails loudly on an unresolvable reference. Passing the literal through — which is
  * what happened before this existed — sends the string "@given.response.id" to the
  * system under test, which then fails somewhere far away for a reason that looks
  * nothing like the cause.
  */
-export function resolveGivenRefs<T>(value: T, last: CapturedResponse | undefined, anchor: string): T {
+export function resolveGivenRefs<T>(value: T, bodies: readonly unknown[], anchor: string): T {
   if (typeof value === "string") {
     const m = GIVEN_REF.exec(value);
     if (!m) return value;
-    if (!last)
+    const index = m[1] === undefined ? undefined : Number(m[1]);
+    if (index === undefined && bodies.length === 0)
       throw new Error(`${anchor}: '${value}' references a given response, but no execute precedes it.`);
-    const path = m[1]!.split(".");
-    let cur: unknown = last.body;
-    for (const key of path) {
+    if (index !== undefined && index >= bodies.length)
+      throw new Error(`${anchor}: '${value}' references given execute ${index}, but ${bodies.length} execute(s) ran before it.`);
+    let cur: unknown = bodies[index ?? bodies.length - 1];
+    for (const key of m[2]!.split(".")) {
       if (cur === null || typeof cur !== "object" || !(key in (cur as Record<string, unknown>)))
-        throw new Error(`${anchor}: '${value}' — the preceding response has no '${m[1]}'.`);
+        throw new Error(
+          index === undefined
+            ? `${anchor}: '${value}' — the preceding response has no '${m[2]}'.`
+            : `${anchor}: '${value}' — given execute ${index}'s response has no '${m[2]}'.`,
+        );
       cur = (cur as Record<string, unknown>)[key];
     }
     return cur as T;
   }
-  if (Array.isArray(value)) return value.map((v) => resolveGivenRefs(v, last, anchor)) as unknown as T;
+  if (Array.isArray(value)) return value.map((v) => resolveGivenRefs(v, bodies, anchor)) as unknown as T;
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) out[k] = resolveGivenRefs(v, last, anchor);
+    for (const [k, v] of Object.entries(value)) out[k] = resolveGivenRefs(v, bodies, anchor);
     return out as T;
   }
   return value;
@@ -441,10 +447,7 @@ export async function createHarness(opts: {
       c.given?.order ?? [...seeds.map(() => "seed" as const), ...executes.map(() => "execute" as const)];
     let nextSeed = 0;
     let nextExecute = 0;
-    // Each execute may reference the one before it, so the reference target advances
-    // as the preconditions run.
-    let givenResponse: CapturedResponse | undefined;
-    // ADR-0028: every execute's response body, in written order, for `@given[i].response.<path>` matchers.
+    // ADR-0028: every execute's response body, in written order, for `@given[i].response.<path>` in matchers and payloads.
     const givenBodies: unknown[] = [];
     for (const step of steps) {
       if (step === "seed") {
@@ -457,9 +460,8 @@ export async function createHarness(opts: {
       } else {
         const pre = executes[nextExecute++]!;
         if (!response) throw new Error(`${c.anchor}: execute precondition requires a response adapter`);
-        const payload = resolveGivenRefs(pre.payload, givenResponse, c.anchor);
-        givenResponse = await response.invoke(pre.command, payload, pre.actor);
-        givenBodies.push(givenResponse.body);
+        const payload = resolveGivenRefs(pre.payload, givenBodies, c.anchor);
+        givenBodies.push((await response.invoke(pre.command, payload, pre.actor)).body);
       }
     }
 
@@ -488,7 +490,7 @@ export async function createHarness(opts: {
     let sentWhen: Record<string, unknown> | undefined;
     if (c.when) {
       if (!response) throw new Error(`${c.anchor}: when: requires a response adapter`);
-      sentWhen = resolveGivenRefs(c.when.payload, givenResponse, c.anchor) as Record<string, unknown>;
+      sentWhen = resolveGivenRefs(c.when.payload, givenBodies, c.anchor) as Record<string, unknown>;
       captured = await response.invoke(c.when.command, sentWhen, c.when.actor);
       // SPEC-RT-006 (timing A): after the invoke returns and before any prediction is compared.
       await honoured("the response adapter", response);
@@ -508,7 +510,7 @@ export async function createHarness(opts: {
       if (!adapter.deliver)
         throw new HarnessConfigurationError("DELIVER_UNSUPPORTED", `${c.anchor}: adapter for '${d.service}' does not support deliver().`, d.service);
       // A delivered stimulus may also name what a precondition produced.
-      const sent = resolveGivenRefs(d.payload, givenResponse, c.anchor) as Record<string, unknown>;
+      const sent = resolveGivenRefs(d.payload, givenBodies, c.anchor) as Record<string, unknown>;
       sentDelivers.push(sent);
       const answered = await adapter.deliver(d.event, sent);
       // ADR-0037: the response role's answer to a delivery is the case's captured response. A case has

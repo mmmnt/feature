@@ -52,7 +52,7 @@ export function createAdapter(config) {
     };
     adapter.teardown = async () => {};
     adapter.invoke = async (command, input) => {
-      note(`${opened ? "invoke" : "execute"}:${command}`);
+      note(`${opened ? "invoke" : "execute"}:${command}${input?.n !== undefined ? `/${input.n}` : ""}`);
       if (input?.hold === true) await new Promise((resolve) => (log().release = resolve));
       if (input?.delayMs !== undefined) await new Promise((resolve) => clock().setTimeout(resolve, input.delayMs));
       for (let i = 0; i < (input?.appends ?? 0); i++) stores().get("store")?.consume("AppendToStream");
@@ -68,7 +68,7 @@ export function createAdapter(config) {
         );
         (log().pending ??= []).push(later);
       }
-      return { status: "OK", body: {} };
+      return { status: "OK", body: input?.answer ?? {} };
     };
     return adapter;
   }
