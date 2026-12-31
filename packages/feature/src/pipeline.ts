@@ -20,6 +20,8 @@ const EXCLUDED_DIRS = new Set(["node_modules", "dist", ".turbo", ".git", "covera
 
 export interface GeneratedFile {
   specPath: string;
+  /** The id the spec declares in its `spec <ID>` header — what `feat run --spec` selects by. */
+  specId: string;
   /** Every fault any scenario arms, as `Operation.Fault` — the runner sweeps these for exclusive ones (SPEC-RT-005). */
   faults: string[];
   outputPath: string;
@@ -283,7 +285,7 @@ export async function generateAll(
     );
     // SPEC-RT-005: the given faults and any exclusive fault a probe arms inside its when input.
     const faults = faultsOf(topology.cases);
-    results.push({ specPath: specRel, faults, outputPath, content });
+    results.push({ specPath: specRel, specId: spec.identity.id, faults, outputPath, content });
   }
   return results;
 }
