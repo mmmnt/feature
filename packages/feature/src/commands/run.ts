@@ -14,6 +14,7 @@ import { rmSync } from "node:fs";
 import { generateAll } from "../pipeline.js";
 import { assertRunNamespaces } from "../namespaces.js";
 import { parseShard, selectShard, shardJunitPath } from "../shard.js";
+import { selectSpec } from "../select-spec.js";
 
 export default class Run extends Command {
   static override description = "Execute the generated tests with the adapter lifecycle";
@@ -47,14 +48,14 @@ export default class Run extends Command {
       this.logToStderr(`ERROR ${e.message}`);
       this.exit(2);
     }
-    let files = generated.map((f) => ({
+    // --spec selects the spec that declares the id, never a file that only quotes it.
+    let files = (flags.spec ? selectSpec(generated, flags.spec) : generated).map((f) => ({
       specId: f.specPath,
       faults: f.faults,
       out: f.outputPath,
       content: f.content,
     }));
     if (flags.spec) {
-      files = files.filter((f) => f.content.includes(`(${flags.spec})`));
       if (files.length === 0) {
         this.logToStderr(`ERROR no generated test found for spec '${flags.spec}'`);
         this.exit(1);

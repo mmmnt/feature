@@ -321,7 +321,7 @@ Executes the generated tests with the full adapter lifecycle, through
 
 | Flag | Meaning |
 | --- | --- |
-| `--spec <id>` | Run only the spec with this id (`SPEC-EX-001`). No match is exit `1`. |
+| `--spec <id>` | Run only the spec that declares this id in its `spec` header (`SPEC-EX-001`); a file that only quotes the id is not selected. No match is exit `1`. |
 | `--coverage` | Pass `--coverage` through to Vitest. Your coverage provider and thresholds apply. |
 | `--shard <i/n>` | Run slice `i` of `n`. See [Shards](#shards). |
 
