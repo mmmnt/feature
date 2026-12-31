@@ -2,6 +2,24 @@
 
 The extension is released at the toolchain's version; these are the toolchain's changes (`@mmmnt/feature`).
 
+## 0.23.0
+
+### Minor Changes
+
+- feat(runtime): SPEC-RT-009 — a payload names a given execute's answer by index, "@given[i].response.<path>" in a given execute, the when and a delivery (ADR-0028 amendment, corpus exemplar [#18](https://github.com/mmmnt/feature/issues/18)) ([#58](https://github.com/mmmnt/feature/issues/58))
+
+### Patch Changes
+
+- fix(run): feat run --spec selects the spec that declares the id in its spec header, not every generated file whose text quotes (<id>) — a spec whose comment or scenario title quoted another spec's id was pulled into that spec's run ([#55](https://github.com/mmmnt/feature/issues/55))
+- Updated dependencies []:
+  - @mmmnt/feat-analyze@0.23.0
+  - @mmmnt/feat-core@0.23.0
+  - @mmmnt/feat-derive@0.23.0
+  - @mmmnt/feat-emit-ts@0.23.0
+  - @mmmnt/feat-runner@0.23.0
+  - @mmmnt/feat-runtime@0.23.0
+  - @mmmnt/feat-types@0.23.0
+
 ## 0.22.0
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @mmmnt/feat-adapter-kurrent
 
+## 0.23.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-fault-proxy@0.23.0
+  - @mmmnt/feat-adapter-stdio-jsonrpc@0.23.0
+  - @mmmnt/feat-types@0.23.0
+
 ## 0.22.0
 
 ### Patch Changes
