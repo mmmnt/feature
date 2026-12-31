@@ -1,5 +1,13 @@
 # @mmmnt/feat-emit-ts
 
+## 0.23.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @mmmnt/feat-derive@0.23.0
+  - @mmmnt/feat-types@0.23.0
+
 ## 0.22.0
 
 ### Patch Changes
